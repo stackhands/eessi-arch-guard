@@ -83,8 +83,8 @@ jobs:
 
   wheels:
     # cibuildwheel builds the wheels in the manylinux2014 images: one abi3
-    # wheel from CPython 3.9 for every GIL CPython, and one wheel for each of
-    # the free-threaded 3.13t and 3.14t. Each carries the static binary, built
+    # wheel from CPython 3.9 for every GIL CPython, and one wheel for the
+    # free-threaded 3.14t. Each carries the static binary, built
     # for the same architecture.
     name: wheels (${{ matrix.arch }})
     runs-on: ${{ matrix.os }}
@@ -113,14 +113,14 @@ jobs:
         run: |
           zig build -Drelease=true -Dtarget=${{ matrix.arch }}-linux-musl --prefix out
           install -D -m 755 out/bin/eessi-arch-guard src/eessi_arch_guard/bin/eessi-arch-guard
-      - uses: pypa/cibuildwheel@8d2b08b68458a16aeb24b64e68a09ab1c8e82084 # v3.4.1
+      - uses: pypa/cibuildwheel@f9b966cfadf4109556cadc5bb39ddb72d0ce664e # v4.3.5
         with:
           output-dir: dist
       - name: check the tags and contents of every wheel
         run: |
           python -m pip install --quiet auditwheel
           ls dist
-          test "$(ls dist/*.whl | wc -l)" -eq 3
+          test "$(ls dist/*.whl | wc -l)" -eq 2
           for wheel in dist/*.whl; do
             python tools/check_wheel.py "$wheel"
             auditwheel show "$wheel"
@@ -148,8 +148,6 @@ jobs:
             wheel-tag: cp39-abi3
           - python-version: "3.14"
             wheel-tag: cp39-abi3
-          - python-version: "3.13t"
-            wheel-tag: cp313-cp313t
           - python-version: "3.14t"
             wheel-tag: cp314-cp314t
     steps:
@@ -191,7 +189,7 @@ jobs:
   real-eb-stack:
     # The tests that read EB_STACK_BIN skip without it, and no other job sets
     # it. This one gives them the released eb-stack.
-    name: check-submit against eb-stack 0.8.0
+    name: check-submit against eb-stack 0.10.0
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
@@ -201,16 +199,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - name: Install eb-stack 0.8.0
+      - name: Install eb-stack 0.10.0
         run: |
           set -euo pipefail
           archive=eb_stack-x86_64-unknown-linux-musl.tar.xz
-          curl --proto '=https' --tlsv1.2 -fsSLO "https://github.com/stackhands/eb-stack/releases/download/v0.8.0/$archive"
-          printf '%s  %s\n' 0df22a1371be00294ab9e0fa50b5966dda4b39a2d9bd77c9c31cff0627208555 "$archive" | sha256sum --check -
+          curl --proto '=https' --tlsv1.2 -fsSLO "https://github.com/stackhands/eb-stack/releases/download/v0.10.0/$archive"
+          printf '%s  %s\n' 79a2d38c570a2950f160a541b75be6519d6bbeef00c348b716deb331ba7d65c7 "$archive" | sha256sum --check -
           tar -xJf "$archive"
           echo "EB_STACK_BIN=$PWD/eb_stack-x86_64-unknown-linux-musl/eb-stack" >> "$GITHUB_ENV"
       - name: The binary is the release
-        run: '"$EB_STACK_BIN" --version | grep -Fx "eb-stack 0.8.0"'
+        run: '"$EB_STACK_BIN" --version | grep -Fx "eb-stack 0.10.0"'
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: 0.17.1
