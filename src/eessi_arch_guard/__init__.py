@@ -22,7 +22,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     Parameters
     ----------
-    argv : Sequence[str] or None
+    argv : sequence of str or None
         Command-line arguments excluding ``argv[0]``. Defaults to
         ``sys.argv[1:]``.
 
