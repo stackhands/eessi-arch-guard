@@ -1,9 +1,8 @@
-"""A thin launcher for the eessi-arch-guard binary.
+"""Thin Python launcher for the ``eessi-arch-guard`` static Zig binary.
 
-The guard is the static binary. The wheel for a platform carries it in
-``eessi_arch_guard/bin``; ``main`` runs it with the arguments it was given,
-replacing this process through the ``_launch`` extension (``execv(2)``), so
-Slurm sees the binary and nothing else.
+The platform wheel bundles the static binary under ``eessi_arch_guard/bin``.
+:func:`main` replaces the Python process via ``_launch.execv`` so Slurm
+executes the static binary directly with no Python runtime overhead.
 """
 
 from __future__ import annotations
@@ -19,7 +18,20 @@ __all__ = ["NAME", "__version__", "bundled", "locate", "main", "on_path"]
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    """Run the binary with ``argv`` (default: ``sys.argv[1:]``); does not return."""
+    """Replace the current process with ``eessi-arch-guard`` via ``execv(2)``.
+
+    Parameters
+    ----------
+    argv : sequence of str, optional
+        Command-line arguments excluding ``argv[0]``. Defaults to
+        ``sys.argv[1:]``.
+
+    Returns
+    -------
+    int
+        Never returns on success. Returns 127 if no binary is located or 126
+        if ``execv`` fails with an :exc:`OSError`.
+    """
     args = list(sys.argv[1:] if argv is None else argv)
     binary = locate()
     if binary is None:
