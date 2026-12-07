@@ -91,6 +91,7 @@ if PYTHON_PACKAGES:
     extensions.append("sphinx.ext.napoleon")
     napoleon_numpy_docstring = True
     napoleon_google_docstring = False
+    napoleon_preprocess_types = True
     # `from . import _launch` names the compiled extension, which has no
     # source for autoapi to read, so it cannot resolve the name.
     suppress_warnings = ["autoapi.python_import_resolution"]
