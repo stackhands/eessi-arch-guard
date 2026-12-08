@@ -4,13 +4,14 @@
 
 * Explanation
 
-These pages say why eessi-arch-guard works the way it does: the model behind it, the choices made and the ones turned down.
-Nothing here is a step to follow.
+These pages explain the design, target-selection rules, and performance trade-offs behind eessi-arch-guard.
+Start with [[file:vs-stock-eessi.org][Why eessi-arch-guard over stock EESSI and Slurm]] to see the measured failure modes and latency numbers.
 
 #+begin_export rst
 .. toctree::
    :maxdepth: 1
 
+   vs-stock-eessi
    how-it-decides
    pre-submit-checks
    design

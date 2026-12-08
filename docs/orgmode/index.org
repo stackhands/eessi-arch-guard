@@ -4,21 +4,109 @@
 
 * eessi-arch-guard
 
-eessi-arch-guard is a Slurm =TaskProlog= that reloads a module stack of the European Environment for Scientific Software Installations (EESSI) when the task runs on a CPU or GPU other than the target recorded at =module load=.
-The EESSI module picks that target once, on the machine where it is loaded, and Slurm copies the choice into every job submitted from there.
-On the compute node, before the task's program starts, the guard asks EESSI's own detection which target fits the processors and GPUs the task can use; when that is another target, it loads the same modules again for this node and hands the changed environment to Slurm.
-A task on a node of the recorded type is left as it is, and a reload that cannot be made changes nothing and says why.
-The prolog is one static binary written in Zig. A Python package carries the same binary in its wheel, for logins and virtual environments.
+#+begin_export rst
+.. raw:: html
 
-New here?
-[[file:tutorials/first-guarded-job.org][See the guard reload EESSI for another CPU]] runs the guard on one Linux machine, against a stand-in for EESSI loaded for another CPU, and ends with a reload, a run that changes nothing, and a reload that fails safely.
+   <div class="sh-hero">
+     <div class="sh-hero-brand">
+       <img class="sh-hero-mark" src="_static/mark.svg" width="56" height="56" alt="" />
+       <div>
+         <p class="sh-hero-name">eessi-arch-guard</p>
+         <p class="sh-hero-sub">3.5 ms Slurm TaskProlog and pre-submit guard for heterogeneous EESSI clusters</p>
+       </div>
+     </div>
+     <p class="sh-hero-tagline">Detect when a Slurm task inherited an EESSI module stack loaded on another CPU or GPU generation, reload the exact modules for the compute node before <code>execve</code>, and catch missing target modules before submission.</p>
+     <div class="sh-hero-pills">
+       <span>Static Zig binary</span>
+       <span>3.5 ms cold · 0.17 ms warm</span>
+       <span>Slurm TaskProlog</span>
+       <span>Pre-submit --check-submit</span>
+       <span>Lmod usage tracking</span>
+     </div>
+     <p class="sh-hero-flow">login EESSI stack (zen2)  ->  Slurm TaskProlog / --check-submit  ->  compute-node reload (zen4 / GPU)</p>
+   </div>
+#+end_export
 
-| You want to                       | Read                                       |
-|-----------------------------------+--------------------------------------------|
-| learn by doing, start to finish   | [[file:tutorials/index.org][Tutorials]]    |
-| get one task done                 | [[file:howto/index.org][How-to guides]]    |
-| understand why it works this way  | [[file:explanation/index.org][Explanation]] |
-| look up a command, file or API    | [[file:reference/index.org][Reference]]    |
+eessi-arch-guard is a static Zig binary that acts as a Slurm =TaskProlog= and pre-submit validator for EESSI module stacks.
+When a task lands on a compute node whose CPU microarchitecture or GPU differs from the node where =module load EESSI= ran, the guard reloads the loaded modules for the compute node and prints the environment delta for =slurmstepd= to apply.
+When the target already matches, the guard exits in =0.17 ms= (warm step cache) or =3.5 ms= (cold).
+
+#+begin_src bash
+eessi-arch-guard --check-submit --partition gpu_h100     # verify before sbatch
+# In slurm.conf:
+# TaskProlog=/usr/local/sbin/eessi-arch-guard
+#+end_src
+
+** Why eessi-arch-guard over stock EESSI and Slurm
+
+If every job uses =sbatch --export=NONE= or runs =module reload= inside the batch script, stock EESSI and Slurm already pick the compute node's target.
+The guard covers what batch conventions miss: interactive =srun=, =salloc=, =sbatch --export=ALL=, and pre-submit partition checks.
+
+| Scenario | Stock EESSI + Slurm | ~eessi-arch-guard~ |
+|----------+---------------------+--------------------|
+| =srun= from a zen2 login node to a zen4 partition | Task keeps =x86_64/amd/zen2= (Slurm 26.05.5 + EESSI 2026.06) | Reloads to =x86_64/amd/zen4= before =execve= |
+| Per-rank TaskProlog overhead (no-op case) | Python prolog: =46 ms= per rank | Static Zig binary: =3.5 ms= cold, =0.17 ms= warm (~0.03 s across 192 ranks) |
+| Module unavailable on destination partition | Fails after queuing and starting on compute node | =--check-submit= checks via =eb-stack stack arch= before submission |
+| Failed reload on compute node | Partial module purge breaks job startup | Changes nothing and reports the failure reason |
+| Tracking active software for stack planning | Manual Lmod log scraping | Emits =ModuleUsageTracking= records for [[site:eb-keep-logs:index][eb-keep-logs]] =usage --active= |
+
+Read [[file:explanation/vs-stock-eessi.org][Why eessi-arch-guard over stock EESSI and Slurm]] for measurements and boundaries.
+
+** Choose where to start
+
+| Need | Read |
+|------+------|
+| Watch a reload, a no-op, and a safe failure on one Linux machine | [[file:tutorials/first-guarded-job.org][First guarded job]] |
+| Install the static binary as Slurm =TaskProlog= or user prolog | [[file:howto/install-the-prolog.org][Install the prolog]], [[file:howto/use-as-a-user-task-prolog.org][User TaskProlog]] |
+| Check loaded modules before submitting to another partition | [[file:howto/check-before-submit.org][Check before submit]] |
+| Record Lmod usage for =eb-keep-logs= and =eb-stack= | [[file:howto/track-module-usage.org][Track module usage]] |
+| Inspect CVMFS mount/revision health or diagnose a reload failure | [[file:howto/check-the-client-mount.org][Check client mount]], [[file:howto/read-a-failure.org][Read a failure]] |
+| Look up CLI flags, config keys, CPU flags, JSON output, or Zig/Python APIs | [[file:reference/cli.org][CLI]], [[file:reference/configuration.org][Configuration]], [[file:reference/api.org][API]] |
+
+** Documentation map
+
+These pages follow Diátaxis: tutorials for learning, how-to guides for specific tasks, explanation for design and trade-offs, and reference for exact commands, formats, and APIs.
+
+#+begin_export rst
+.. grid:: 1 1 2 2
+   :gutter: 2
+
+   .. grid-item-card:: Tutorials
+      :link: tutorials/index
+      :link-type: doc
+      :class-card: sd-shadow-sm
+
+      **Learn by doing.** Run the guard locally against a stand-in EESSI tree and see reload, no-op, and safe failure modes.
+
+   .. grid-item-card:: How-to guides
+      :link: howto/index
+      :link-type: doc
+      :class-card: sd-shadow-sm
+
+      **Solve one task.** Recipes for Slurm TaskProlog setup, pre-submit checks, batch scripts, CVMFS revision checks, syslog, and usage tracking.
+
+   .. grid-item-card:: Explanation
+      :link: explanation/index
+      :link-type: doc
+      :class-card: sd-shadow-sm
+
+      **Understand the model.** Compare against stock EESSI and Slurm, trace target decisions, pre-submit architecture checks, and output modes.
+
+   .. grid-item-card:: Reference
+      :link: reference/index
+      :link-type: doc
+      :class-card: sd-shadow-sm
+
+      **Look up exact contracts.** CLI flags, configuration keys, CPU flag tables, failure codes, JSON schemas, and Zig/Python APIs.
+#+end_export
+
+** How eessi-arch-guard fits in stackhands
+
+- [[site:eb-local:index][eb-local]] invokes =eessi-arch-guard --shell= inside =eb-local env= and surfaces the selected target in =eb-local doctor=.
+- [[https://eb-stack.rgoswami.me/][eb-stack]] provides =eb-stack stack arch= for =--check-submit=.
+- [[site:eb-keep-logs:index][eb-keep-logs]] aggregates Lmod =ModuleUsageTracking= records into active software lists via =usage --active=.
+- [[site:zig-common:index][zig-common]] provides the zero-libc Linux syscalls, descriptor-checked state files, and process deadlines.
+- [[https://supersurf.rgoswami.me/][supersurf.rgoswami.me]] covers heterogeneous Slurm + EESSI jobs and the complete ~stackhands~ stack.
 
 #+begin_export rst
 .. toctree::

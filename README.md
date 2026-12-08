@@ -60,7 +60,7 @@ TaskProlog=/usr/local/sbin/eessi-arch-guard
 
 To build it, run `zig build -Drelease=true` with Zig 0.17.1; the binary is `zig-out/bin/eessi-arch-guard`.
 
-The release also has wheels for x86_64 and aarch64 Linux (glibc 2.17 or newer): `cp39-abi3` for every CPython from 3.9 with the GIL, and `cp313t` and `cp314t` for the free-threaded builds, which install no abi3 wheel. `pip` picks the one that fits. `pip install eessi_arch_guard-*.whl` installs a package that carries the same binary: the `eessi-arch-guard` console script and `python3 -m eessi_arch_guard` start it with the arguments they were given, replacing the Python process through `eessi_arch_guard._launch`, a small C extension that calls `execv(2)`. The extension uses only the stable ABI on a GIL CPython and declares free-threading support on the others. The launcher looks for the bundled binary, then for an executable `eessi-arch-guard` on `PATH`, and otherwise exits 127 with a message. Point `TaskProlog` at the binary, not at the console script: the prolog then starts no interpreter. The worked install, the config file, and the failure messages are in `docs/`.
+The release also has wheels for x86_64 and aarch64 Linux (glibc 2.17 or newer): `cp39-abi3` for every CPython from 3.9 with the GIL, and `cp314t` for the free-threaded build, which installs no abi3 wheel. `pip` picks the one that fits. `pip install eessi_arch_guard-*.whl` installs a package that carries the same binary: the `eessi-arch-guard` console script and `python3 -m eessi_arch_guard` start it with the arguments they were given, replacing the Python process through `eessi_arch_guard._launch`, a small C extension that calls `execv(2)`. The extension uses only the stable ABI on a GIL CPython and declares free-threading support on the others. The launcher looks for the bundled binary, then for an executable `eessi-arch-guard` on `PATH`, and otherwise exits 127 with a message. Point `TaskProlog` at the binary, not at the console script: the prolog then starts no interpreter. The worked install, the config file, and the failure messages are in `docs/`.
 
 Optional site tools ship in `share/`, each with a how-to:
 
@@ -110,7 +110,7 @@ Copyright (c) eessi-arch-guard developers
 <!-- stackhands:begin -->
 ## Part of stackhands
 
-eessi-arch-guard is one of the [stackhands](https://github.com/stackhands) tools for building, installing and maintaining an HPC software stack with EasyBuild on top of EESSI.
+eessi-arch-guard is one of the [stackhands](https://github.com/stackhands) tools for building, installing and maintaining an HPC software stack with EasyBuild on top of EESSI. See [supersurf.rgoswami.me](https://supersurf.rgoswami.me/) for the full stack walkthrough and comparison with stock EasyBuild, EESSI and Slurm.
 
 | Tool | Job | Docs |
 |---|---|---|
@@ -122,4 +122,5 @@ eessi-arch-guard is one of the [stackhands](https://github.com/stackhands) tools
 | [eb-pipeline](https://github.com/stackhands/eb-pipeline) | Drive a site's EasyBuild builds from one site file, through eb-stack, eb-staged-rebuild and eb-keep-logs | [docs](https://stackhands.github.io/eb-pipeline/) |
 | [rfc9162](https://github.com/stackhands/rfc9162) | Append-only Merkle logs hashed as RFC 9162, with tiled storage and signed checkpoints | [docs](https://stackhands.github.io/rfc9162/) |
 | [zig-common](https://github.com/stackhands/zig-common) | The shared Zig library under the Zig tools: system calls, checked files, child processes | [docs](https://stackhands.github.io/zig-common/) |
+| [easybuild-workflow-template](https://github.com/stackhands/easybuild-workflow-template) | Content-addressed Snakemake workflow template for reproducible EasyBuild user prefixes on EESSI | [docs](https://stackhands.github.io/easybuild-workflow-template/) |
 <!-- stackhands:end -->
