@@ -38,6 +38,7 @@ const JMsg = enum {
     value,
     extra,
     bom,
+    depth,
 
     fn text(self: JMsg) []const u8 {
         return switch (self) {
@@ -53,9 +54,14 @@ const JMsg = enum {
             .value => "Expecting value",
             .extra => "Extra data",
             .bom => "Unexpected UTF-8 BOM (decode using utf-8-sig)",
+            .depth => "maximum recursion depth exceeded",
         };
     }
 };
+
+/// Upper bound on JSON nesting depth to prevent stack overflow on hostile
+/// stdin payloads while keeping full compatibility with real restore inputs.
+const max_depth: usize = 512;
 
 const Scan = union(enum) {
     ok: Hit,
@@ -328,7 +334,8 @@ fn scanString(s: []const u21, from: usize) Scan {
     }
 }
 
-fn parseObject(s: []const u21, idx0: usize) Scan {
+fn parseObject(s: []const u21, idx0: usize, depth: usize) Scan {
+    if (depth >= max_depth) return jerr(.depth, idx0);
     var idx = skipWs(s, idx0);
     if (idx >= s.len or s[idx] != '}') {
         while (true) {
@@ -341,7 +348,7 @@ fn parseObject(s: []const u21, idx0: usize) Scan {
             if (idx >= s.len or s[idx] != ':') return jerr(.colon, idx);
             idx += 1;
             idx = skipWs(s, idx);
-            switch (scanOnce(s, idx)) {
+            switch (scanOnce(s, idx, depth + 1)) {
                 .ok => |hit| idx = hit.end,
                 else => |other| return other,
             }
@@ -357,11 +364,12 @@ fn parseObject(s: []const u21, idx0: usize) Scan {
     return ok(.object, idx + 1);
 }
 
-fn parseArray(s: []const u21, idx0: usize) Scan {
+fn parseArray(s: []const u21, idx0: usize, depth: usize) Scan {
+    if (depth >= max_depth) return jerr(.depth, idx0);
     var idx = skipWs(s, idx0);
     if (idx >= s.len or s[idx] != ']') {
         while (true) {
-            switch (scanOnce(s, idx)) {
+            switch (scanOnce(s, idx, depth + 1)) {
                 .ok => |hit| idx = hit.end,
                 else => |other| return other,
             }
@@ -414,12 +422,12 @@ fn matchNumber(s: []const u21, start: usize) Scan {
     return ok(if (float) .float else .int, idx);
 }
 
-fn scanOnce(s: []const u21, idx: usize) Scan {
+fn scanOnce(s: []const u21, idx: usize, depth: usize) Scan {
     if (idx >= s.len) return .{ .stop = idx };
     switch (s[idx]) {
         '"' => return scanString(s, idx + 1),
-        '{' => return parseObject(s, idx + 1),
-        '[' => return parseArray(s, idx + 1),
+        '{' => return parseObject(s, idx + 1, depth),
+        '[' => return parseArray(s, idx + 1, depth),
         'n' => if (startsWith(s, idx, "null")) return ok(.none, idx + 4),
         't' => if (startsWith(s, idx, "true")) return ok(.boolean, idx + 4),
         'f' => if (startsWith(s, idx, "false")) return ok(.boolean, idx + 5),
@@ -431,12 +439,13 @@ fn scanOnce(s: []const u21, idx: usize) Scan {
     return matchNumber(s, idx);
 }
 
-/// One JSON value, with no depth cap. Strings and numbers are slices of `s`,
-/// as `json.parse` leaves them. Used only after that parser has refused a
-/// document the scanner already accepted.
+/// One JSON value up to `max_depth` nesting levels. Strings and numbers are
+/// slices of `s`, as `json.parse` leaves them. Used only after that parser
+/// has refused a document the scanner already accepted.
 const Deep = struct {
     s: []const u8,
     i: usize = 0,
+    depth: usize = 0,
     arena: Allocator,
 
     fn ws(p: *Deep) void {
@@ -452,6 +461,9 @@ const Deep = struct {
     }
 
     fn value(p: *Deep) json.ParseError!json.Value {
+        if (p.depth >= max_depth) return error.Syntax;
+        p.depth += 1;
+        defer p.depth -= 1;
         p.ws();
         if (p.i >= p.s.len) return error.Syntax;
         switch (p.s[p.i]) {
@@ -586,7 +598,7 @@ pub fn load(a: Allocator, input: []const u8) Allocator.Error!Loaded {
         return .{ .failure = try failLine(a, try positioned(a, .bom, cps, 0)) };
     }
     const start = skipWs(cps, 0);
-    switch (scanOnce(cps, start)) {
+    switch (scanOnce(cps, start, 0)) {
         .stop => |pos| return .{ .failure = try failLine(a, try positioned(a, .value, cps, pos)) },
         .json => |err| return .{ .failure = try failLine(a, try positioned(a, err.msg, cps, err.pos)) },
         .constant => |name| {
@@ -670,4 +682,32 @@ test "restore decode vectors match CPython" {
     }
     try std.testing.expect(saw_array_31 and saw_array_32 and saw_array_33);
     try std.testing.expect(saw_object_31 and saw_object_32 and saw_object_33);
+}
+
+test "load rejects excessive JSON nesting depth without stack overflow" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+
+    const depth = max_depth + 32;
+    var payload = try a.alloc(u8, depth * 2);
+    @memset(payload[0..depth], '[');
+    @memset(payload[depth..], ']');
+    const loaded = try load(a, payload);
+    switch (loaded) {
+        .failure => |msg| try std.testing.expect(std.mem.find(u8, msg, "maximum recursion depth exceeded") != null),
+        .object => return error.TestExpectedEqual,
+    }
+}
+
+test "fuzz pydecode load never panics on arbitrary bytes" {
+    try std.testing.fuzz({}, struct {
+        fn run(_: void, smith: *std.testing.Smith) !void {
+            var buf: [1024]u8 = undefined;
+            const n = smith.slice(&buf);
+            var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+            defer arena_state.deinit();
+            _ = try load(arena_state.allocator(), buf[0..n]);
+        }
+    }.run, .{});
 }

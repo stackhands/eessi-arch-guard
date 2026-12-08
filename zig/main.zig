@@ -138,7 +138,7 @@ fn appendJsonBytes(buf: []u8, pos: *usize, s: []const u8) bool {
 }
 
 fn emergencyWriteJson(kind: []const u8) void {
-    var buf: [2048]u8 = undefined;
+    var buf: [8192]u8 = undefined;
     var pos: usize = 0;
     const code: u8 = if (emergency_strict) strict_failure_exit else 0;
     const semantic: []const u8 = if (emergency_strict) "strict-failure" else "ok";
@@ -470,9 +470,22 @@ pub fn parseTimeout(arena: Allocator, s: []const u8) ?f64 {
 
 pub const Settings = std.StringArrayHashMapUnmanaged([]const u8);
 
-pub const Config = struct {
+pub const EnvSet = struct {
+    name: []const u8,
+    value: []const u8,
+};
+
+pub const EnvRule = struct {
+    target: ?[]const u8 = null,
+    accel: ?[]const u8 = null,
+    sets: []const EnvSet = &.{},
+    unsets: []const []const u8 = &.{},
+};
+
+const Config = struct {
     path: ?[]const u8 = null,
     settings: ?Settings = null,
+    env_rules: []const EnvRule = &.{},
     warning: ?[]const u8 = null,
 };
 
@@ -480,9 +493,44 @@ fn pyStripBytes(s: []const u8) []const u8 {
     return std.mem.trim(u8, s, " \t\n\r\x0b\x0c");
 }
 
-/// parse_config_bytes: KEY = VALUE lines; '#' comments; a key that is not
-/// UTF-8 is skipped; a value that is not UTF-8 is kept as its bytes and
-/// named in the returned list.
+fn unquoteConfigValue(v: []const u8) []const u8 {
+    if (v.len >= 2 and ((v[0] == '"' and v[v.len - 1] == '"') or (v[0] == '\'' and v[v.len - 1] == '\''))) {
+        return v[1 .. v.len - 1];
+    }
+    return v;
+}
+
+/// Match `value` against `pattern` where `*` matches any byte sequence and `?`
+/// matches any single byte.
+pub fn globMatch(pattern: []const u8, value: []const u8) bool {
+    var pi: usize = 0;
+    var vi: usize = 0;
+    var star_pi: ?usize = null;
+    var star_vi: usize = 0;
+    while (vi < value.len) {
+        if (pi < pattern.len and (pattern[pi] == '?' or pattern[pi] == value[vi])) {
+            pi += 1;
+            vi += 1;
+        } else if (pi < pattern.len and pattern[pi] == '*') {
+            star_pi = pi;
+            pi += 1;
+            star_vi = vi;
+        } else if (star_pi) |sp| {
+            pi = sp + 1;
+            star_vi += 1;
+            vi = star_vi;
+        } else {
+            return false;
+        }
+    }
+    while (pi < pattern.len and pattern[pi] == '*') pi += 1;
+    return pi == pattern.len;
+}
+
+/// parse_config_bytes: top-level KEY = VALUE lines; '#' comments; a key that
+/// is not UTF-8 is skipped; a value that is not UTF-8 is kept as its bytes
+/// and named in the returned list. Stops flat-key collection at section
+/// headers (such as `[[env]]`), which are read by `parseEnvRules`.
 pub fn parseConfigBytes(arena: Allocator, blob: []const u8, bad: *std.ArrayList([]const u8)) Allocator.Error!Settings {
     var settings: Settings = .empty;
     var i: usize = 0;
@@ -494,6 +542,7 @@ pub fn parseConfigBytes(arena: Allocator, blob: []const u8, bad: *std.ArrayList(
         i = if (j + 1 < blob.len and blob[j] == '\r' and blob[j + 1] == '\n') j + 2 else j + 1;
         const line = pyStripBytes(raw);
         if (line.len == 0 or line[0] == '#') continue;
+        if (line[0] == '[') break;
         const eq = std.mem.findScalar(u8, line, '=') orelse continue;
         const key = pyStripBytes(line[0..eq]);
         const value = pyStripBytes(line[eq + 1 ..]);
@@ -502,6 +551,130 @@ pub fn parseConfigBytes(arena: Allocator, blob: []const u8, bad: *std.ArrayList(
         try settings.put(arena, key, value);
     }
     return settings;
+}
+
+/// Parse optional hardware-keyed `[[env]]` blocks from site config bytes.
+/// Each block supports:
+///   target = <glob>         (matches EESSI_SOFTWARE_SUBDIR)
+///   accel = <glob>          (matches EESSI_ACCEL_SUBDIR, or "none")
+///   set.<VAR> = <value>     (sets VAR when matched)
+///   unset = VAR1, VAR2      (unsets listed VARs when matched)
+///   unset.<VAR> = true      (unsets VAR when matched)
+pub fn parseEnvRules(arena: Allocator, blob: []const u8) Allocator.Error![]const EnvRule {
+    var rules: std.ArrayList(EnvRule) = .empty;
+    var in_env = false;
+    var cur_target: ?[]const u8 = null;
+    var cur_accel: ?[]const u8 = null;
+    var cur_sets: std.ArrayList(EnvSet) = .empty;
+    var cur_unsets: std.ArrayList([]const u8) = .empty;
+
+    var i: usize = 0;
+    while (i < blob.len) {
+        var j = i;
+        while (j < blob.len and blob[j] != '\n' and blob[j] != '\r') j += 1;
+        const raw = blob[i..j];
+        i = if (j + 1 < blob.len and blob[j] == '\r' and blob[j + 1] == '\n') j + 2 else j + 1;
+        const line = pyStripBytes(raw);
+        if (line.len == 0 or line[0] == '#') continue;
+        if (line[0] == '[') {
+            if (in_env and (cur_sets.items.len > 0 or cur_unsets.items.len > 0)) {
+                try rules.append(arena, .{
+                    .target = cur_target,
+                    .accel = cur_accel,
+                    .sets = try cur_sets.toOwnedSlice(arena),
+                    .unsets = try cur_unsets.toOwnedSlice(arena),
+                });
+            }
+            cur_target = null;
+            cur_accel = null;
+            cur_sets = .empty;
+            cur_unsets = .empty;
+            in_env = std.mem.eql(u8, line, "[[env]]");
+            continue;
+        }
+        if (!in_env) continue;
+        const eq = std.mem.findScalar(u8, line, '=') orelse continue;
+        const key = pyStripBytes(line[0..eq]);
+        const val = unquoteConfigValue(pyStripBytes(line[eq + 1 ..]));
+        if (!std.unicode.utf8ValidateSlice(key) or key.len == 0) continue;
+        if (std.mem.eql(u8, key, "target")) {
+            cur_target = val;
+        } else if (std.mem.eql(u8, key, "accel")) {
+            cur_accel = val;
+        } else if (std.mem.startsWith(u8, key, "set.")) {
+            const name = key["set.".len..];
+            if (name.len > 0) try cur_sets.append(arena, .{ .name = name, .value = val });
+        } else if (std.mem.eql(u8, key, "unset")) {
+            var parts = std.mem.splitScalar(u8, val, ',');
+            while (parts.next()) |part| {
+                const name = unquoteConfigValue(pyStripBytes(part));
+                if (name.len > 0) try cur_unsets.append(arena, name);
+            }
+        } else if (std.mem.startsWith(u8, key, "unset.")) {
+            const name = key["unset.".len..];
+            if (name.len > 0 and (std.mem.eql(u8, val, "true") or std.mem.eql(u8, val, "1") or std.mem.eql(u8, val, "yes"))) {
+                try cur_unsets.append(arena, name);
+            }
+        }
+    }
+    if (in_env and (cur_sets.items.len > 0 or cur_unsets.items.len > 0)) {
+        try rules.append(arena, .{
+            .target = cur_target,
+            .accel = cur_accel,
+            .sets = try cur_sets.toOwnedSlice(arena),
+            .unsets = try cur_unsets.toOwnedSlice(arena),
+        });
+    }
+    return rules.toOwnedSlice(arena);
+}
+
+/// Apply hardware-keyed `[[env]]` site config rules to a successful `.reloaded`
+/// or `.noop` guard outcome. Rules are applied in config order and validate
+/// variable names and values against the guard's emission safety rules.
+pub fn applyEnvRules(arena: Allocator, rules: []const EnvRule, outcome: *guard.Outcome, env: envmap.Map, shell: bool) Allocator.Error!void {
+    if (rules.len == 0) return;
+    if (outcome.kind != .reloaded and outcome.kind != .noop) return;
+
+    const cpu_target: []const u8 = blk: {
+        if (outcome.changes.get("EESSI_SOFTWARE_SUBDIR")) |changed| break :blk changed orelse "";
+        break :blk env.get("EESSI_SOFTWARE_SUBDIR") orelse "";
+    };
+    const accel_target: []const u8 = blk: {
+        if (outcome.changes.get("EESSI_ACCEL_SUBDIR")) |changed| break :blk changed orelse "";
+        break :blk env.get("EESSI_ACCEL_SUBDIR") orelse "";
+    };
+
+    for (rules) |rule| {
+        if (rule.target) |pat| {
+            if (cpu_target.len == 0 or !globMatch(pat, cpu_target)) continue;
+        }
+        if (rule.accel) |pat| {
+            if (std.mem.eql(u8, pat, "none")) {
+                if (accel_target.len != 0) continue;
+            } else if (accel_target.len == 0 or !globMatch(pat, accel_target)) {
+                continue;
+            }
+        }
+        for (rule.unsets) |name| {
+            if (!text.envName(name) or text.neverTouch(name)) continue;
+            if (outcome.changes.contains(name) or env.contains(name)) {
+                try outcome.changes.put(arena, name, null);
+            }
+        }
+        for (rule.sets) |item| {
+            if (!text.envName(item.name) or text.neverTouch(item.name)) continue;
+            if (!text.valueEmitOk(item.value, shell)) continue;
+            if (outcome.changes.get(item.name)) |existing| {
+                if (existing != null and std.mem.eql(u8, existing.?, item.value)) continue;
+                try outcome.changes.put(arena, item.name, item.value);
+            } else if (env.get(item.name)) |cur| {
+                if (std.mem.eql(u8, cur, item.value)) continue;
+                try outcome.changes.put(arena, item.name, item.value);
+            } else {
+                try outcome.changes.put(arena, item.name, item.value);
+            }
+        }
+    }
 }
 
 fn osErrorText(arena: Allocator, e: linux.E, path: []const u8) []const u8 {
@@ -561,11 +734,12 @@ pub fn readConfigFile(arena: Allocator, path: []const u8) Config {
         return .{ .path = path, .warning = configReadWarning(arena, path, err) };
     var bad: std.ArrayList([]const u8) = .empty;
     const settings = parseConfigBytes(arena, blob, &bad) catch return .{ .path = path };
+    const env_rules = parseEnvRules(arena, blob) catch &.{};
     if (bad.items.len > 0) {
         const shown = std.mem.join(arena, " ", bad.items) catch "";
-        return .{ .path = path, .settings = settings, .warning = arena.print("eessi-arch-guard: config value kept with its original bytes: {s}", .{shown}) catch null };
+        return .{ .path = path, .settings = settings, .env_rules = env_rules, .warning = arena.print("eessi-arch-guard: config value kept with its original bytes: {s}", .{shown}) catch null };
     }
-    return .{ .path = path, .settings = settings };
+    return .{ .path = path, .settings = settings, .env_rules = env_rules };
 }
 
 /// site_config: /etc/eessi-arch-guard.conf, else the file beside the
@@ -668,18 +842,6 @@ const DryRunReport = struct {
     decision: guard.DryRunDecision,
     exit_code: u8,
 };
-
-fn writeJsonOptStr(out: *std.ArrayList(u8), arena: Allocator, value: ?[]const u8) Allocator.Error!void {
-    if (value) |s| {
-        try json.writeCacheString(out, arena, s);
-    } else {
-        try out.appendSlice(arena, "null");
-    }
-}
-
-fn writeJsonBool(out: *std.ArrayList(u8), arena: Allocator, value: bool) Allocator.Error!void {
-    try out.appendSlice(arena, if (value) "true" else "false");
-}
 
 fn formatTimeoutText(arena: Allocator, t: f64) Allocator.Error![]const u8 {
     if (!std.math.isNan(t) and !std.math.isInf(t) and @floor(t) == t and t >= 0.0 and t <= 2147483647.0) {
@@ -1101,34 +1263,51 @@ fn loadedSubmitModules(arena: Allocator, env: envmap.Map, why: *[]const u8) ?[]S
     return found.items;
 }
 
-fn walkInventory(arena: Allocator, dir: sys.fd_t, prefix: []const u8, found: *std.ArrayList([]const u8)) void {
-    var it = fsx.DirIter.init(arena, dir) catch return;
-    defer it.deinit(arena);
-    while (it.next() catch null) |entry| {
-        const kind = fsx.entryType(dir, entry) catch continue;
-        const relative = if (prefix.len > 0)
-            std.fs.path.join(arena, &.{ prefix, entry.name }) catch oom()
+const WalkFrame = struct {
+    prefix: []const u8,
+    depth: usize,
+};
+
+fn walkInventory(arena: Allocator, root_dir: sys.fd_t, found: *std.ArrayList([]const u8)) void {
+    const max_walk_depth: usize = 32;
+    var stack: std.ArrayList(WalkFrame) = .empty;
+    stack.append(arena, .{ .prefix = "", .depth = 0 }) catch oom();
+    while (stack.items.len > 0) {
+        const frame = stack.pop().?;
+        const dir = if (frame.prefix.len == 0)
+            root_dir
         else
-            arena.dupe(u8, entry.name) catch oom();
-        if (kind == fsx.DT.DIR) {
-            if (entry.name.len == 0 or entry.name[0] == '.') continue;
-            const child = fsx.openDir(dir, entry.name, false) catch continue;
-            defer sys.close(child);
-            walkInventory(arena, child, relative, found);
-            continue;
+            fsx.openDir(root_dir, frame.prefix, false) catch continue;
+        defer if (frame.prefix.len != 0) sys.close(dir);
+
+        var it = fsx.DirIter.init(arena, dir) catch continue;
+        defer it.deinit(arena);
+        while (it.next() catch null) |entry| {
+            const kind = fsx.entryType(dir, entry) catch continue;
+            const relative = if (frame.prefix.len > 0)
+                std.fs.path.join(arena, &.{ frame.prefix, entry.name }) catch oom()
+            else
+                arena.dupe(u8, entry.name) catch oom();
+            if (kind == fsx.DT.DIR) {
+                if (entry.name.len == 0 or entry.name[0] == '.') continue;
+                if (frame.depth + 1 <= max_walk_depth) {
+                    stack.append(arena, .{ .prefix = relative, .depth = frame.depth + 1 }) catch oom();
+                }
+                continue;
+            }
+            if (kind != fsx.DT.REG and kind != fsx.DT.LNK) continue;
+            if (kind == fsx.DT.LNK) {
+                const file = fsx.openRegular(dir, entry.name, true) catch continue;
+                sys.close(file.fd);
+            }
+            const base = entry.name;
+            if (base.len == 0 or base[0] == '.' or std.mem.eql(u8, base, "default") or std.mem.eql(u8, base, "modulerc")) continue;
+            var name = relative;
+            if (std.mem.endsWith(u8, base, ".lua")) {
+                name = name[0 .. name.len - 4];
+            }
+            if (text.moduleName(name)) found.append(arena, arena.dupe(u8, name) catch oom()) catch oom();
         }
-        if (kind != fsx.DT.REG and kind != fsx.DT.LNK) continue;
-        if (kind == fsx.DT.LNK) {
-            const file = fsx.openRegular(dir, entry.name, true) catch continue;
-            sys.close(file.fd);
-        }
-        const base = entry.name;
-        if (base.len == 0 or base[0] == '.' or std.mem.eql(u8, base, "default") or std.mem.eql(u8, base, "modulerc")) continue;
-        var name = relative;
-        if (std.mem.endsWith(u8, base, ".lua")) {
-            name = name[0 .. name.len - 4];
-        }
-        if (text.moduleName(name)) found.append(arena, arena.dupe(u8, name) catch oom()) catch oom();
     }
 }
 
@@ -1136,7 +1315,7 @@ fn inventoryModules(arena: Allocator, root: []const u8) []const []const u8 {
     const dir = fsx.openDir(fsx.cwd, root, true) catch return &.{};
     defer sys.close(dir);
     var found: std.ArrayList([]const u8) = .empty;
-    walkInventory(arena, dir, "", &found);
+    walkInventory(arena, dir, &found);
     std.mem.sort([]const u8, found.items, {}, struct {
         fn less(_: void, a: []const u8, b: []const u8) bool {
             return std.mem.order(u8, a, b) == .lt;
@@ -1456,7 +1635,7 @@ fn realMain(arena: Allocator, argv0: []const u8, argv: []const []const u8, envp:
     var ctx: guard.Ctx = .{
         .arena = arena,
         .env = env,
-        .strict = emergency_strict,
+        .strict = args.strict,
         .self_exe = selfExe(arena),
     };
     if (args.restore) return guard.restoreMain(&ctx);
@@ -1573,9 +1752,19 @@ fn realMain(arena: Allocator, argv0: []const u8, argv: []const []const u8, envp:
         const step_id = env.get("SLURM_STEP_ID") orelse "batch";
         const local_id = env.get("SLURM_LOCALID");
         const cache_probe = guard.probeCacheReadonly(&ctx, env, args.shell);
-        const decision = guard.limitedDryRun(&ctx, env, t.value) catch {
-            emergencyWrite(guard.os_failure.class, guard.os_failure.text);
-            return if (args.strict) strict_failure_exit else 0;
+        const decision = guard.limitedDryRun(&ctx, env, t.value) catch blk: {
+            if (!args.json) {
+                emergencyWrite(guard.os_failure.class, guard.os_failure.text);
+                return if (args.strict) strict_failure_exit else 0;
+            }
+            const was = env.get("EESSI_SOFTWARE_SUBDIR") orelse "";
+            const was_side = if (was.len > 0) was else "unrecognized";
+            break :blk guard.DryRunDecision{
+                .kind = .failed,
+                .was_cpu = was,
+                .marker = arena.print("{s}->{s}", .{ was_side, guard.os_failure.class }) catch "",
+                .message = guard.os_failure.text,
+            };
         };
         const exit_code: u8 = if (args.strict and decision.kind == .failed) strict_failure_exit else 0;
         const report: DryRunReport = .{
@@ -1608,7 +1797,7 @@ fn realMain(arena: Allocator, argv0: []const u8, argv: []const []const u8, envp:
 
     // An OSError the decision does not catch: Python's main reports it as a
     // skip, after the chained output, and leaves the environment.
-    const outcome = guard.limitedDecide(&ctx, env, args.shell, t.value) catch {
+    var outcome = guard.limitedDecide(&ctx, env, args.shell, t.value) catch {
         const was = env.get("EESSI_SOFTWARE_SUBDIR") orelse "";
         const failed = guard.failureOutcome(
             arena,
@@ -1627,6 +1816,7 @@ fn realMain(arena: Allocator, argv0: []const u8, argv: []const []const u8, envp:
         }
         return code;
     };
+    applyEnvRules(arena, cfg.env_rules, &outcome, env, args.shell) catch oom();
     const announce = !args.shell and std.mem.eql(u8, env.get("SLURM_LOCALID") orelse "0", "0");
     var body: []u8 = &.{};
     if (!args.json) {
@@ -1668,7 +1858,7 @@ pub fn main(init: std.process.Init.Minimal) u8 {
     emergency_shell = contains(argv, "--shell") or contains(argv, "--dry-run");
     emergency_strict = contains(argv, "--strict");
     emergency_json_shell = contains(argv, "--shell");
-    emergency_json = contains(argv, "--json") and !contains(argv, "--dry-run");
+    emergency_json = contains(argv, "--json") and !contains(argv, "--dry-run") and !contains(argv, "--check-submit");
     installCrashHandlers();
     return realMain(arena, argv0, argv, init.environ.block.slice.ptr);
 }
@@ -1708,6 +1898,47 @@ test "parseArgs" {
     try std.testing.expectEqualStrings("cpu", f.partition.?);
     try std.testing.expectEqualStrings("zen4", f.constraint.?);
     try std.testing.expectEqualStrings("/opt/bin/eb-stack", f.eb_stack.?);
+}
+
+test "parseEnvRules and applyEnvRules match CPU and accel globs safely" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+
+    const conf =
+        \\timeout = 12
+        \\syslog = local
+        \\
+        \\[[env]]
+        \\target = x86_64/amd/*
+        \\set.UCX_TLS = "rc,sm,self"
+        \\set.SLURM_JOB_ID = forbidden
+        \\unset = OMPI_MCA_btl_openib_allow_ib
+        \\
+        \\[[env]]
+        \\accel = nvidia/cc9*
+        \\set.NCCL_NET_GDR_LEVEL = PIX
+    ;
+
+    var bad: std.ArrayList([]const u8) = .empty;
+    const settings = try parseConfigBytes(a, conf, &bad);
+    try std.testing.expectEqualStrings("12", settings.get("timeout").?);
+    try std.testing.expect(settings.get("target") == null);
+
+    const rules = try parseEnvRules(a, conf);
+    try std.testing.expectEqual(@as(usize, 2), rules.len);
+
+    var env: envmap.Map = .empty;
+    try env.put(a, "EESSI_SOFTWARE_SUBDIR", "x86_64/amd/zen4");
+    try env.put(a, "EESSI_ACCEL_SUBDIR", "nvidia/cc90");
+    try env.put(a, "OMPI_MCA_btl_openib_allow_ib", "1");
+
+    var out: guard.Outcome = .{ .kind = .noop };
+    try applyEnvRules(a, rules, &out, env, false);
+    try std.testing.expectEqualStrings("rc,sm,self", out.changes.get("UCX_TLS").?.?);
+    try std.testing.expectEqualStrings("PIX", out.changes.get("NCCL_NET_GDR_LEVEL").?.?);
+    try std.testing.expect(out.changes.get("OMPI_MCA_btl_openib_allow_ib").? == null);
+    try std.testing.expect(!out.changes.contains("SLURM_JOB_ID"));
 }
 
 test "submitTarget requires agreeing site mappings" {
