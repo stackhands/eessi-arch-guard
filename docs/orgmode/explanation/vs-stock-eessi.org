@@ -1,0 +1,50 @@
+#+TITLE: Why eessi-arch-guard over stock EESSI and Slurm
+#+OPTIONS: toc:nil todo:nil num:nil author:nil title:nil
+#+STARTUP: content
+
+* Why eessi-arch-guard over stock EESSI and Slurm
+
+EESSI detects the host CPU and GPU once when its module is loaded, and Lmod freezes that choice in =MODULEPATH=, =EESSI_SOFTWARE_SUBDIR=, and every =EBROOT*= variable.
+Slurm copies the submitting shell's environment into compute tasks by default (=srun= and =sbatch --export=ALL=).
+On a cluster with more than one CPU generation or GPU partition, those two defaults combine into silent target mismatches.
+
+** When stock EESSI and Slurm are enough
+
+You do not need ~eessi-arch-guard~ if every job on your cluster follows one of these patterns:
+
+- *Every batch script submits cleanly with =sbatch --export=NONE= and loads EESSI inside the job script.* Archdetect then runs on the compute node directly.
+- *Every batch script runs =module reload= at the top.* On a zen4 compute node, a batch job submitted from a zen2 login node with =EESSI/2026.06= and =GSL/2.8-GCC-15.2.0= loaded moves from =x86_64/amd/zen2= to =x86_64/amd/zen4= on =module reload=, because the EESSI module re-runs archdetect.
+- *The cluster has one uniform CPU microarchitecture and no heterogeneous GPU partitions.*
+
+** Where stock EESSI and Slurm break on heterogeneous clusters
+
+Interactive =srun ./a.out= from a login shell or =salloc=, third-party workflow managers that inherit the login environment, and batch scripts written without =module reload= silently execute binaries compiled for the login node's ISA -- or crash with =SIGILL= when a newer login node submits to an older compute partition.
+
+| Scenario | Stock EESSI + Slurm | ~eessi-arch-guard~ |
+|----------+---------------------+--------------------|
+| =srun= from a zen2 login node to a zen4 partition | Task keeps =EESSI_SOFTWARE_SUBDIR=x86_64/amd/zen2= (measured on Slurm 26.05.5 + EESSI 2026.06) | TaskProlog detects mismatch before =execve= and reloads to =x86_64/amd/zen4= |
+| Per-rank TaskProlog latency across 192 MPI ranks | A Python TaskProlog costs ~46 ms~ per task (~8.8 s~ of process time per 192-rank step) | Static Zig binary takes ~3.5 ms~ cold and ~0.17 ms~ warm (~0.03 s~ of process time per 192-rank step, =tests/measure_noop.py=) |
+| Missing module on target partition | Discovered only after queuing and starting the job on a compute node | =--check-submit --partition NAME= asks =eb-stack stack arch= before =sbatch= queues the job |
+| Reload failure on a compute node | Half-purged Lmod state breaks the job with opaque linker errors | Leaves the original environment intact, emits a structured failure reason, and logs to syslog if configured |
+| Measuring which modules researchers actually use | No built-in feed into stack planning | Companion Lmod site package emits =ModuleUsageTracking= records consumed by [[site:eb-keep-logs:index][eb-keep-logs]] =usage --active= |
+
+** Measured behavior and per-rank cost
+
+Two measurements ground the design:
+
+1. *Live Slurm target reload (Slurm 26.05.5, EESSI 2026.06, =GSL/2.8-GCC-15.2.0= loaded on a zen2 login node, run on a zen4 node):* without the guard, =srun= kept =EESSI_SOFTWARE_SUBDIR=x86_64/amd/zen2=; with ~eessi-arch-guard~ as TaskProlog, the task received =x86_64/amd/zen4=. See [[file:../howto/use-as-a-user-task-prolog.org][Use as a user TaskProlog]] for all four cases.
+2. *No-op latency (=tests/measure_noop.py=, 50 runs on one x86_64 workstation with the archdetect stub, wall time per process):* =3.5 ms= cold (running archdetect each invocation) and =0.17 ms= warm (cached for the job step), compared with =46 ms= for the earlier Python prolog.
+
+** How ~eessi-arch-guard~ fits in stackhands
+
+- [[site:eb-local:index][eb-local]] calls ~eessi-arch-guard --shell~ during =eb-local env= when installed, and =eb-local doctor= reports the target the guard selects.
+- [[https://eb-stack.rgoswami.me/][eb-stack]] answers =--check-submit= queries through =eb-stack stack arch=.
+- [[site:eb-keep-logs:index][eb-keep-logs]] turns the guard's Lmod =ModuleUsageTracking= records into active-software lists via =eb-keep-logs usage --active=, which feed =eb-stack stack gap --site=.
+- [[site:zig-common:index][zig-common]] provides the zero-libc Linux syscalls, descriptor-checked state cache, and process timeouts inside the binary.
+
+** See also
+
+- [[file:../tutorials/first-guarded-job.org][See the guard reload EESSI for another CPU]] for a five-minute local walkthrough.
+- [[file:how-it-decides.org][How the guard decides]] and [[file:pre-submit-checks.org][Pre-submit checks]] for the decision tree.
+- [[file:../howto/install-the-prolog.org][Install the prolog]] and [[file:../howto/check-before-submit.org][Check before submit]] for deployment recipes.
+- [[https://supersurf.rgoswami.me/][supersurf.rgoswami.me]] for the end-to-end comparison across every ~stackhands~ tool.
