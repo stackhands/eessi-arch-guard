@@ -1752,19 +1752,9 @@ fn realMain(arena: Allocator, argv0: []const u8, argv: []const []const u8, envp:
         const step_id = env.get("SLURM_STEP_ID") orelse "batch";
         const local_id = env.get("SLURM_LOCALID");
         const cache_probe = guard.probeCacheReadonly(&ctx, env, args.shell);
-        const decision = guard.limitedDryRun(&ctx, env, t.value) catch blk: {
-            if (!args.json) {
-                emergencyWrite(guard.os_failure.class, guard.os_failure.text);
-                return if (args.strict) strict_failure_exit else 0;
-            }
-            const was = env.get("EESSI_SOFTWARE_SUBDIR") orelse "";
-            const was_side = if (was.len > 0) was else "unrecognized";
-            break :blk guard.DryRunDecision{
-                .kind = .failed,
-                .was_cpu = was,
-                .marker = arena.print("{s}->{s}", .{ was_side, guard.os_failure.class }) catch "",
-                .message = guard.os_failure.text,
-            };
+        const decision = guard.limitedDryRun(&ctx, env, t.value) catch {
+            emergencyWrite(guard.os_failure.class, guard.os_failure.text);
+            return if (args.strict) strict_failure_exit else 0;
         };
         const exit_code: u8 = if (args.strict and decision.kind == .failed) strict_failure_exit else 0;
         const report: DryRunReport = .{
