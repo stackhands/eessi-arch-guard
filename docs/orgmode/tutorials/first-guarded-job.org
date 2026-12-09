@@ -156,7 +156,7 @@ removed: docs/examples/_work
 
 ** Next steps
 
-Stay on =main=, or check out a release tag such as =v0.2.0=, before following a how-to that installs from this checkout:
+Stay on =main=, or check out a release tag such as =v0.4.1=, before following a how-to that installs from this checkout:
 
 #+begin_src bash
 git switch main
