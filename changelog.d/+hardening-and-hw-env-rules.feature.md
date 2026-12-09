@@ -1,4 +1,0 @@
-- Add hardware-keyed `[[env]]` site configuration rules matching detected CPU (`target`) and accelerator (`accel`) globs with validated `set.<VAR>` and `unset` entries applied safely after target detection.
-- Cap JSON recursion depth in `pydecode.zig` (`max_depth = 512`) and add fuzz testing to prevent stack overflow on deeply nested `--restore` payloads.
-- Fix `--dry-run --json` `OSError` output, enlarge `emergencyWriteJson` buffer to avoid silent truncation, pass parsed `args.strict` into `guard.Ctx`, prevent `--check-submit --json` emergency fallback from emitting `"kind": "decision"`, make `walkInventory` iterative to avoid FD exhaustion, and fix `sitetools.parseMin` for `"- 5"` and `"-0"`.
-- Port `tests/fs_fail.c` to `aarch64` Linux so write/close/cache fault-injection tests run on both `x86_64` and `aarch64`.
