@@ -107,6 +107,12 @@ A test that pins a whole output compares it with a file under `tests/golden/`; `
 
 Copyright (c) eessi-arch-guard developers
 
+## Lesson
+
+The [stackhands lesson](https://supersurf.rgoswami.me/stackhands/) runs `eessi-arch-guard` on a production cluster. Each step shows the command, the output it printed, and the EasyBuild, EESSI and Slurm commands that do the same job by hand. Its [reference page](https://supersurf.rgoswami.me/stackhands/reference.html) maps every command to an episode.
+
+- [Guarding heterogeneous jobs](https://supersurf.rgoswami.me/stackhands/03-guarding-heterogeneous-jobs.html)
+
 <!-- stackhands:begin -->
 ## Part of stackhands
 
