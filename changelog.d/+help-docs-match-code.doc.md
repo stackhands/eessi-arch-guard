@@ -1,0 +1,1 @@
+The configuration reference now describes the [[env]] site rules, and the command reference lists the exit statuses of --check-mount and --check-revision and the order in which the modes take precedence.

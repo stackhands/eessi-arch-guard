@@ -44,6 +44,8 @@ timeout = 60
   A value that is not UTF-8 is kept as the bytes it holds, the other keys still apply, and =eessi-arch-guard: config value kept with its original bytes: KEY= goes to stderr.
 - A key given twice takes its last value.
   Keys other than those below are read and not used by the guard.
+- The settings end at the first line that starts with =[=: a key after it is not a setting.
+  The =[[env]]= blocks described below go after the settings.
   The site package reads =hide_toolchains= from the same file, as [[file:../howto/hide-toolchain-modules.org][Hide toolchain modules]] describes, =warn_accel_mismatch= as [[file:../howto/warn-at-module-load.org][Warn at module load]] describes, and =usage_tracking= as [[file:../howto/track-module-usage.org][Track module usage]] describes.
   The guard does not use those keys.
 
@@ -59,6 +61,51 @@ timeout = 60
 | =eb_stack= | =eb-stack= | Executable used only by =--check-submit=. =--eb-stack= replaces it. |
 | =submit_target.partition.NAME= | none | Safe relative EESSI target selected by =--check-submit --partition NAME=. |
 | =submit_target.constraint.NAME= | none | Safe relative EESSI target selected by =--constraint NAME=. It must match the selected partition target. |
+
+** Environment rules
+
+A line that is exactly =[[env]]= starts a rule block.
+Each block names the hardware it applies to and the variables it sets or unsets in a task's environment.
+In a block, a line is =KEY = VALUE= as above, and a value with a matching pair of double or single quotes around it loses them.
+Any line that starts with =[= ends the block; one that is not =[[env]]= starts a section the guard skips.
+
+| Key           | Meaning                                                                                                                                  |
+|---------------+------------------------------------------------------------------------------------------------------------------------------------------|
+| =target=      | A pattern the block's =EESSI_SOFTWARE_SUBDIR= has to match. Without it, any CPU target matches.                                          |
+| =accel=       | A pattern the block's =EESSI_ACCEL_SUBDIR= has to match, or =none= for a task with no accelerator target. Without it, any value matches. |
+| =set.VAR=     | Sets =VAR= to the value.                                                                                                                 |
+| =unset=       | A comma-separated list of variables to unset; spaces and quotes around each name are removed.                                            |
+| =unset.VAR=   | Unsets =VAR= when the value is =true=, =1= or =yes=; any other value is ignored.                                                         |
+
+- A key that is none of these is skipped.
+  =target= and =accel= given twice in a block take the last value; =set.= and =unset= lines add up.
+- A block with no =set.VAR= and no variable to unset is dropped, whatever its =target= and =accel=.
+- A pattern is read as a whole-value match, where =*= stands for any run of bytes and =?= for any one byte; there are no other wildcards.
+- The CPU and accelerator targets are the ones after the guard's decision: the value the decision sets for =EESSI_SOFTWARE_SUBDIR= or =EESSI_ACCEL_SUBDIR= when it changes one, else the task's own, and empty when neither exists.
+  A =target= never matches an empty CPU target.
+  An =accel= other than =none= never matches an empty accelerator target, and =accel = none= matches only an empty one.
+  When a block has both, both have to match.
+- The rules apply only when the decision reloaded the modules or found the target already matching, not when it skipped or failed.
+  They apply in file order, after the decision and before the output is written, and a later block replaces what an earlier one set.
+- In a matching block the unsets apply first and then the sets.
+  An unset takes effect when the variable is in the task's environment or among the decision's changes.
+  A set is left out when the variable already has that value.
+- A variable that is not a shell name (letters, digits and =_=, not starting with a digit) is skipped, as is one the guard never touches: =SLURM_*=, =BASH_FUNC_*=, and shell-internal names such as =PWD=, =OLDPWD=, =SHLVL=, =TMPDIR=, =IFS= and =BASH_ENV=.
+  A value with a NUL byte is skipped, and one with a line break too unless the guard runs with =--shell=.
+  A skipped line gives no message.
+
+#+begin_example
+# /etc/eessi-arch-guard.conf
+timeout = 60
+
+[[env]]
+target = x86_64/amd/*
+accel = none
+set.UCX_TLS = "rc,sm,self"
+unset = OMPI_MCA_btl_openib_allow_ib
+#+end_example
+
+On a task whose CPU target starts with =x86_64/amd/= and that has no accelerator target, this sets =UCX_TLS= to =rc,sm,self= and unsets =OMPI_MCA_btl_openib_allow_ib=.
 
 ** See also
 
