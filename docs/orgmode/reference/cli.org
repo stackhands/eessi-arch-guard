@@ -84,8 +84,8 @@ Slurm starts a =TaskProlog= with no arguments at all.
 | =-h=, =--help=                   | Print the usage text above on stdout and exit 0.                                                                                                                                                                                                                                                                                                                                                                               |
 | =--version=                      | Print the version on stdout and exit 0.                                                                                                                                                                                                                                                                                                                                                                                        |
 
-- =--help= and =--version= come first, then =--restore=; any of them replaces the decision.
-- =--check-submit= comes after those three and replaces the prolog decision, chaining, reload, cache and syslog paths.
+- The mode that runs is the first of =--help=, =--version=, =--restore=, =--check-mount=, =--check-revision= and =--check-submit= that is given, in that order; it replaces the decision and the others are ignored.
+- =--check-submit= replaces the prolog decision, chaining, reload, cache and syslog paths.
 - The value of =--chain= and =--timeout= is the next argument, and empty when there is none.
   An argument that starts with =-= is not taken as the value but read as an option of its own, so =--chain --strict= is a strict run with an empty =--chain=, which is refused.
   =--chain=PATH= and =--timeout=SEC= take the rest of the argument as it is.
@@ -105,6 +105,9 @@ The decision reads the task's environment: the variables the =EESSI= module sets
 |      1 | =--restore= could not read its request or answer it, with =eessi-arch-guard: restore failed: TEXT= on stderr.                                                                                                      |
 |      1 | =--check-submit= found at least one loaded application module absent from the mapped target. |
 |      2 | =--check-submit= received invalid input or could not obtain a valid =eb-stack= result. |
+|      0 | =--check-mount= found the repository on a cvmfs mount and the site module path before the EESSI one; =--check-revision= read a revision that is not older than =--min=, or no =--min= was given. |
+|      1 | =--check-mount= found the repository not on a cvmfs mount or the site module path not before the EESSI one; =--check-revision= read a revision older than =--min=. |
+|      2 | =--check-mount= received invalid input or could not read the mount table; =--check-revision= could not read =--stat FILE=, found no revision in it, or received an invalid =--min=. |
 |      N | The chained prolog exited with the status N other than 0, or a signal ended it, which counts as 1. Its stdout is written, and the guard does not decide. Slurm then kills the task, as it would without the guard. |
 
 With =--json=, the decision document's =exit= and =exit_semantic= fields repeat
@@ -158,7 +161,7 @@ The version, then the target, build mode, Zig version and the commit given to =z
 Built with =zig build -Drelease=true -Dtarget=x86_64-linux-musl -Dcommit=a418152=:
 
 #+begin_example
-0.4.1 (x86_64-linux-musl, safe, zig 0.17.1, a418152)
+0.5.0 (x86_64-linux-musl, safe, zig 0.17.1, a418152)
 #+end_example
 
 The Python package's =eessi_arch_guard.__version__= and the =--version= of the bundled binary name the same version.

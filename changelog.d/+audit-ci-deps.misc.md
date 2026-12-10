@@ -1,1 +1,0 @@
-Update cibuildwheel to 4.3.5 (dropping experimental cp313t in favor of cp314t), bump the CI eb-stack integration pin to 0.10.0, add workflow timeouts to docs CI, and wire the reusable changelog draft workflow.

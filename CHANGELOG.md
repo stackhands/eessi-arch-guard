@@ -2,6 +2,32 @@
 
 <!-- towncrier release notes start -->
 
+## [0.5.0] - 2026-12-08
+
+### Features
+
+- - Add hardware-keyed `[[env]]` site configuration rules matching detected CPU (`target`) and accelerator (`accel`) globs with validated `set.<VAR>` and `unset` entries applied safely after target detection.
+  - Cap JSON recursion depth in `pydecode.zig` (`max_depth = 512`) and add fuzz testing to prevent stack overflow on deeply nested `--restore` payloads.
+  - Fix `--dry-run --json` `OSError` output, enlarge `emergencyWriteJson` buffer to avoid silent truncation, pass parsed `args.strict` into `guard.Ctx`, prevent `--check-submit --json` emergency fallback from emitting `"kind": "decision"`, make `walkInventory` iterative to avoid FD exhaustion, and fix `sitetools.parseMin` for `"- 5"` and `"-0"`.
+  - Port `tests/fs_fail.c` to `aarch64` Linux so write/close/cache fault-injection tests run on both `x86_64` and `aarch64`.
+
+### Bugfixes
+
+- An empty `EESSI_ARCH_GUARD_SYSLOG` hid the site config `syslog` key.
+  The guard now treats that empty value as unset.
+  The configured target stays in use.
+- An operating system error during a decision is written to syslog as the exception text, the same text the Python guard puts in the message.
+  The Zig guard used to prefix that text with the skip banner and then cut the line at 500 characters, so a long path lost its tail.
+- Detection no longer takes an unsafe `EESSI_SOFTWARE_SUBDIR_OVERRIDE` as the node CPU. The guard drops a value it refuses as a pin before it runs `eessi_archdetect.sh`. A value such as `x86_64/amd/zen4:x86_64/generic` used to replace the detected target, so a zen4 load on a zen2 node did nothing.
+- `conf_value` kept a carriage return inside one line, so a later
+  `hide_toolchains` key in `eessi-arch-guard.conf` did not win. A line
+  now ends on `\n`, `\r\n`, or a lone `\r`, as `parseConfigBytes` does.
+
+### Misc
+
+- Update cibuildwheel to 4.3.5 (dropping experimental cp313t in favor of cp314t), bump the CI eb-stack integration pin to 0.10.0, add workflow timeouts to docs CI, and wire the reusable changelog draft workflow.
+
+
 ## [0.4.1] - 2026-11-27
 
 ### Bugfixes

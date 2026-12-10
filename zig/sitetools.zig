@@ -325,8 +325,9 @@ fn parseMin(arena: Allocator, raw: []const u8) Allocator.Error!union(enum) { val
     var t = std.mem.trim(u8, raw, " \t\n\r\x0b\x0c");
     if (t.len > 0 and (t[0] == '+' or t[0] == '-')) {
         if (t[0] == '-') {
-            const digits = std.mem.trim(u8, t[1..], " ");
-            _ = std.fmt.parseInt(u64, digits, 10) catch return .{ .failure = try std.fmt.allocPrint(arena, "--min needs an integer, got '{s}'", .{raw}) };
+            const digits = t[1..];
+            const v = std.fmt.parseInt(u64, digits, 10) catch return .{ .failure = try std.fmt.allocPrint(arena, "--min needs an integer, got '{s}'", .{raw}) };
+            if (v == 0) return .{ .value = 0 };
             return .{ .failure = "--min must be zero or more" };
         }
         t = t[1..];

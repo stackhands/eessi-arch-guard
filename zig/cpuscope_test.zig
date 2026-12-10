@@ -379,10 +379,25 @@ test "the cache digest ignores the guard's own switches and follows the bind lis
     try right.put(a, "LOADEDMODULES", "EESSI/2025.06:Other/1.0");
     try std.testing.expect(!std.mem.eql(u8, digestOf(a, left), digestOf(a, right)));
 
+    var first_cpu: usize = 0;
+    var second_cpu: usize = 1;
+    var found_cpus: usize = 0;
+    const base_cpus = guard.taskCpuBounds(.empty, guard.schedCpus(), guard.cgroupCpus(a)).allowed;
+    if (base_cpus) |set| {
+        var cid: usize = 0;
+        while (cid < 4096 and found_cpus < 2) : (cid += 1) {
+            if (set.has(cid)) {
+                if (found_cpus == 0) first_cpu = cid else second_cpu = cid;
+                found_cpus += 1;
+            }
+        }
+        if (found_cpus == 1) second_cpu = 4095;
+    }
+
     var bound = try baseEnv(a);
-    try bound.put(a, "SLURM_CPU_BIND_LIST", "cpu[0]");
+    try bound.put(a, "SLURM_CPU_BIND_LIST", try std.fmt.allocPrint(a, "cpu[{d}]", .{first_cpu}));
     var other = try baseEnv(a);
-    try other.put(a, "SLURM_CPU_BIND_LIST", "cpu[1]");
+    try other.put(a, "SLURM_CPU_BIND_LIST", try std.fmt.allocPrint(a, "cpu[{d}]", .{second_cpu}));
     try std.testing.expect(!std.mem.eql(u8, digestOf(a, bound), digestOf(a, other)));
 
     var gpu = try baseEnv(a);

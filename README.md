@@ -47,7 +47,7 @@ Release archives include bash and zsh completion files plus a man page, kept in 
 The static binary is the prolog. It runs once per task, takes about 3.5 ms cold, and needs no Python or library on the node. Take it from a [release](https://github.com/stackhands/eessi-arch-guard/releases) and install it as root:
 
 ```bash
-v=0.4.1 arch=x86_64   # or aarch64
+v=0.5.0 arch=x86_64   # or aarch64
 curl -LO "https://github.com/stackhands/eessi-arch-guard/releases/download/v${v}/eessi-arch-guard-${v}-${arch}-linux-musl"
 curl -LO "https://github.com/stackhands/eessi-arch-guard/releases/download/v${v}/SHA256SUMS"
 sha256sum --check --ignore-missing SHA256SUMS
@@ -106,6 +106,12 @@ TOOL_BIN="$PWD/zig-out/bin/eessi-arch-guard" python3 -m unittest discover -s tes
 A test that pins a whole output compares it with a file under `tests/golden/`; `RECORD=1` rewrites those files from the binary, and the diff is the review. Tests that put a root-owned configuration file beside the binary call `sudo` and need passwordless `sudo`. [COMPAT.md](COMPAT.md) records the differences from the Python guard of releases before 0.4, for sites that move off it.
 
 Copyright (c) eessi-arch-guard developers
+
+## Lesson
+
+The [stackhands lesson](https://supersurf.rgoswami.me/stackhands/) runs `eessi-arch-guard` on a production cluster. Each step shows the command, the output it printed, and the EasyBuild, EESSI and Slurm commands that do the same job by hand. Its [reference page](https://supersurf.rgoswami.me/stackhands/reference.html) maps every command to an episode.
+
+- [Guarding heterogeneous jobs](https://supersurf.rgoswami.me/stackhands/03-guarding-heterogeneous-jobs.html)
 
 <!-- stackhands:begin -->
 ## Part of stackhands

@@ -931,7 +931,7 @@ pub fn cgroupCpusFrom(arena: Allocator, proc_cgroup_path: []const u8, cgroup_roo
     return cgroupCpusMounted(arena, root, cgroup_text, mount_text);
 }
 
-fn cgroupCpus(arena: Allocator) ?CpuSet {
+pub fn cgroupCpus(arena: Allocator) ?CpuSet {
     return cgroupCpusFrom(arena, "/proc/self/cgroup", "/sys/fs/cgroup");
 }
 
@@ -944,7 +944,7 @@ test "cgroupDirectories preserves colons in paths and requires exact cpuset cont
     try std.testing.expectEqualStrings("/sys/fs/cgroup/system.slice/job:42", dirs[0]);
 }
 
-fn schedCpus() ?CpuSet {
+pub fn schedCpus() ?CpuSet {
     var buf: [cpu_id_max / 8]u8 = std.mem.zeroes([cpu_id_max / 8]u8);
     const rc = linux.syscall3(.sched_getaffinity, 0, buf.len, @intFromPtr(&buf));
     const signed: isize = @bitCast(rc);
