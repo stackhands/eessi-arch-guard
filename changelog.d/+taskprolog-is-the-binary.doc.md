@@ -1,0 +1,1 @@
+The install how-to says that `TaskProlog` must name the ELF binary and never the console script of the Python package, and why: the launcher exits 127 or 126 when it cannot run a binary, the interpreter in front of it reads the `PYTHON*` variables of the job, and without a bundled binary it runs the first `eessi-arch-guard` on the job's `PATH`.
