@@ -86,7 +86,9 @@ pub fn unescape(arena: Allocator, raw: []const u8) Allocator.Error![]const u8 {
     return out.items;
 }
 
-pub const Mount = struct { target: []const u8, fstype: []const u8 };
+/// A mount: where it is, its file system type and its source, the two
+/// fields after the ` - ` of a mountinfo line.
+pub const Mount = struct { target: []const u8, fstype: []const u8, source: []const u8 = "" };
 
 /// The last, longest mount that holds `path`.
 pub fn holdingMount(arena: Allocator, mountinfo: []const u8, path_in: []const u8) Allocator.Error!?Mount {
@@ -105,16 +107,20 @@ pub fn holdingMount(arena: Allocator, mountinfo: []const u8, path_in: []const u8
         const inside = std.mem.eql(u8, target, "/") or std.mem.eql(u8, path, target) or
             (path.len > target.len and std.mem.startsWith(u8, path, target) and path[target.len] == '/');
         if (!inside) continue;
-        if (best == null or target.len >= best.?.target.len) best = .{ .target = target, .fstype = parts[0] };
+        if (best == null or target.len >= best.?.target.len) best = .{ .target = target, .fstype = parts[0], .source = if (parts.len > 1) parts[1] else "" };
     }
     return best;
 }
 
-/// The file system type when `repo` is on a CernVM-FS mount.
+/// The file system type when `repo` is on a CernVM-FS mount. The client
+/// mounts as type `fuse` with the source `cvmfs2`; `fuse.cvmfs` and other
+/// types that name cvmfs count as well.
 pub fn clientMount(arena: Allocator, mountinfo: []const u8, repo: []const u8) Allocator.Error!?[]const u8 {
     const held = (try holdingMount(arena, mountinfo, repo)) orelse return null;
-    if (std.mem.find(u8, held.fstype, "cvmfs") == null) return null;
-    return held.fstype;
+    if (std.mem.find(u8, held.fstype, "cvmfs") != null) return held.fstype;
+    const fuse = std.mem.eql(u8, held.fstype, "fuse") or std.mem.startsWith(u8, held.fstype, "fuse.");
+    if (fuse and std.mem.eql(u8, held.source, "cvmfs2")) return try std.fmt.allocPrint(arena, "{s}, source cvmfs2", .{held.fstype});
+    return null;
 }
 
 pub const Order = enum { both_missing, site_missing, eessi_missing, site_first, eessi_first, same };
@@ -199,16 +205,36 @@ pub fn placeholderModules(arena: Allocator, value: []const u8) Allocator.Error!b
     return std.mem.eql(u8, try norm(arena, value), "/modules/all");
 }
 
-/// The first `Revision: N` line of `cvmfs_config stat` output. A line may say
-/// `Catalog revision` or `Repository revision`, in any case; a leading
-/// byte order mark is ignored. A number that does not fit 64 bits is not a
-/// revision.
+/// The revision in `cvmfs_config stat` output, in either of its forms.
+///
+/// `cvmfs_config stat -v` prints one `Label: value` line for each fact. The
+/// first line whose label ends in `revision`, in any case (`Revision`,
+/// `Catalog revision`, `File Catalog Revision`), gives the number; what
+/// follows the number after a blank, such as `(expires in 3 minutes)`, is
+/// ignored. Plain `cvmfs_config stat` prints a header row of column names
+/// and one row of values: the number is the value under `REVISION`. A
+/// leading byte order mark is ignored. A number that does not fit 64 bits
+/// is not a revision.
 pub fn revisionOf(data: []const u8) ?u64 {
     var body = data;
     if (std.mem.startsWith(u8, body, "\xef\xbb\xbf")) body = body[3..];
+    var column: ?usize = null;
     var lines = text.splitLines(body);
     while (lines.next()) |raw| {
         const line = common.pytext.pyStrip(raw);
+        if (column) |at| {
+            if (line.len == 0) continue;
+            var cells = std.mem.tokenizeAny(u8, line, " \t");
+            var index: usize = 0;
+            while (cells.next()) |cell| : (index += 1) {
+                if (index == at) return std.fmt.parseInt(u64, cell, 10) catch null;
+            }
+            return null;
+        }
+        if (revisionColumn(line)) |at| {
+            column = at;
+            continue;
+        }
         const rest = labelRest(line) orelse continue;
         var i: usize = 0;
         while (i < rest.len and isSpace(rest[i])) i += 1;
@@ -219,8 +245,8 @@ pub fn revisionOf(data: []const u8) ?u64 {
         while (i < rest.len and rest[i] >= '0' and rest[i] <= '9') i += 1;
         if (i == start) continue;
         const digits = rest[start..i];
-        while (i < rest.len and isSpace(rest[i])) i += 1;
-        if (i != rest.len) continue;
+        // `4x` is no number; `34648 (expires in 3 minutes)` is one.
+        if (i < rest.len and !isSpace(rest[i])) continue;
         return std.fmt.parseInt(u64, digits, 10) catch continue;
     }
     return null;
@@ -230,13 +256,30 @@ fn isSpace(c: u8) bool {
     return c == ' ' or c == '\t' or c == '\n' or c == '\r' or c == 0x0b or c == 0x0c;
 }
 
-/// `line` after one of the three labels, matched without regard to case.
+/// `line` after its label, when the text before the first colon ends in the
+/// word `revision`, matched without regard to case.
 fn labelRest(line: []const u8) ?[]const u8 {
-    const labels = [_][]const u8{ "catalog revision", "repository revision", "revision" };
-    for (labels) |label| {
-        if (line.len >= label.len and std.ascii.eqlIgnoreCase(line[0..label.len], label)) return line[label.len..];
+    const word = "revision";
+    const colon = std.mem.findScalar(u8, line, ':') orelse return null;
+    var end = colon;
+    while (end > 0 and isSpace(line[end - 1])) end -= 1;
+    if (end < word.len or !std.ascii.eqlIgnoreCase(line[end - word.len .. end], word)) return null;
+    if (end > word.len and !isSpace(line[end - word.len - 1])) return null;
+    return line[end..];
+}
+
+/// The index of the `REVISION` column when `line` is the header row of
+/// plain `cvmfs_config stat`: several names, no colon, one of them
+/// `REVISION`.
+fn revisionColumn(line: []const u8) ?usize {
+    if (std.mem.findScalar(u8, line, ':') != null) return null;
+    var names = std.mem.tokenizeAny(u8, line, " \t");
+    var index: usize = 0;
+    var found: ?usize = null;
+    while (names.next()) |name| : (index += 1) {
+        if (found == null and std.mem.eql(u8, name, "REVISION")) found = index;
     }
-    return null;
+    return if (index > 1) found else null;
 }
 
 pub const Gate = struct { status: u8, text: []const u8 };
@@ -382,6 +425,25 @@ test "a cvmfs mount holds the repository and the root disk does not" {
     try std.testing.expect((try clientMount(a, plain, "/cvmfs/software.eessi.io")) == null);
 }
 
+test "the client's own mount, type fuse with the source cvmfs2, is a cvmfs mount" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const mount =
+        "36 35 0:36 / / rw,relatime - ext4 /dev/sda1 rw\n" ++
+        "759 36 0:71 / /cvmfs/software.eessi.io ro,nosuid,nodev,relatime shared:759 - fuse cvmfs2 ro,user_id=0,group_id=0,default_permissions,allow_other\n" ++
+        "760 36 0:72 / /mnt/sshfs rw - fuse.sshfs host:/data rw\n" ++
+        "761 36 0:73 / /mnt/other rw - fuse other-daemon rw\n";
+    try std.testing.expectEqualStrings("fuse, source cvmfs2", (try clientMount(a, mount, "/cvmfs/software.eessi.io/versions")).?);
+    const held = (try holdingMount(a, mount, "/cvmfs/software.eessi.io")).?;
+    try std.testing.expectEqualStrings("cvmfs2", held.source);
+    // Another FUSE file system is not one, whatever its type says.
+    try std.testing.expect((try clientMount(a, mount, "/mnt/sshfs/x")) == null);
+    try std.testing.expect((try clientMount(a, mount, "/mnt/other/x")) == null);
+    const rep = try report(a, mount, "", "/cvmfs/software.eessi.io", "/opt/site/modules/all", "/cvmfs/software.eessi.io/m");
+    try std.testing.expect(std.mem.startsWith(u8, rep.text, "ok   /cvmfs/software.eessi.io is on a cvmfs mount (fuse, source cvmfs2)\n"));
+}
+
 test "an escaped mount point is found by its unescaped name" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
@@ -419,6 +481,25 @@ test "revisionOf reads the three labels and ignores the rest" {
     try std.testing.expectEqual(@as(?u64, 42), revisionOf("Comment: \xff\xfe\nRevision: 42\n"));
     try std.testing.expect(revisionOf("Connected via proxy DIRECT\n") == null);
     try std.testing.expect(revisionOf("Revision: 4x\n") == null);
+}
+
+test "revisionOf reads what the client prints" {
+    // `cvmfs_config stat -v`.
+    try std.testing.expectEqual(@as(?u64, 34648), revisionOf("Version: 2.15.0\nPID: 2091167\nFile Catalog Revision: 34648 (expires in 3 minutes)\nNumber of loaded catalogs: 179\n"));
+    // Plain `cvmfs_config stat`: a header row and a row of values.
+    const table =
+        "VERSION PID UPTIME(M) MEM(K) REVISION EXPIRES(M) NOCATALOGS CACHEUSE(K)\n" ++
+        "2.15.0 2091167 2054 42436 34648 0 179 11768235\n";
+    try std.testing.expectEqual(@as(?u64, 34648), revisionOf(table));
+    try std.testing.expectEqual(@as(?u64, 34648), revisionOf("Running /usr/bin/cvmfs_talk:\n\n" ++ table));
+    // A header with no row of values, a short row, and a value that is no number.
+    try std.testing.expect(revisionOf("VERSION PID REVISION\n") == null);
+    try std.testing.expect(revisionOf("VERSION PID REVISION\n2.15.0 17\n") == null);
+    try std.testing.expect(revisionOf("VERSION PID REVISION\n2.15.0 17 n/a\n") == null);
+    // The word inside another word, or glued to the number, is no label.
+    try std.testing.expect(revisionOf("Prerevision: 5\n") == null);
+    try std.testing.expect(revisionOf("Revision: 34648(expires)\n") == null);
+    try std.testing.expect(revisionOf("Revision of the day\n") == null);
 }
 
 test "gate reports, compares and names a missing revision" {
