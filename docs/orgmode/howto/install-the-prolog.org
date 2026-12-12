@@ -62,7 +62,26 @@ After that, a task that inherits the European Environment for Scientific Softwar
    #+end_src
 
    The console script starts the bundled binary with the same arguments, so it serves =--shell= and every other option.
-   The =TaskProlog= stays the file from step 1: it is the binary itself, with no interpreter start in front of it.
+   =TaskProlog= must name the binary of step 1, an ELF file, and never the console script.
+   The console script is a Python program that runs before the guard, in the job's environment, and it does not keep the guard's promise to exit 0:
+
+   - it exits 127 when it finds no binary and 126 when it cannot start one, and Slurm does not start a task whose prolog exits with another status than 0;
+   - the interpreter reads the =PYTHON*= variables of the job, such as =PYTHONPATH=, =PYTHONHOME= and =PYTHONSTARTUP=, so a job can make it fail before the guard runs, or run other code in its place;
+   - without a bundled binary it runs the first ELF file named =eessi-arch-guard= on the job's =PATH=.
+
+   =file /usr/local/sbin/eessi-arch-guard= says =ELF 64-bit LSB executable= and =statically linked= for the right file.
+
+5. Optional: have the site's =Epilog= remove what the guard leaves in =/tmp=.
+   For each job step the guard keeps its decision and a lock, two small files per node, and removes neither, because no task can tell whether another task of the step still has to read them.
+   A private =TMPDIR= of the job or a private =XDG_RUNTIME_DIR= takes them with it; in =/tmp= a job of thousands of steps leaves thousands of files until the node is cleaned.
+   Add this line to the script =Epilog= names in =slurm.conf=, which =slurmd= runs on each node at the end of a job:
+
+   #+begin_src sh
+   rm -f -- /tmp/.eessi-arch-guard."$SLURM_JOB_UID".*."$SLURM_JOB_ID".*
+   #+end_src
+
+   The names are =.eessi-arch-guard.UID.NODE.JOB.STEP.MODE.DIGEST=, so the pattern can also match a file of another job of the same user whose step number is this job's number.
+   That costs the other job one more decision and nothing else.
 
 ** Check that it worked
 
@@ -98,6 +117,7 @@ Only local task 0 of each node prints the line; every task gets the variable.
 |------------------------------------------------------------------------------------------+---------------------------------------------------------------------------------------------------------+--------------------------------------------------------------------------------------------------------------------------------------------|
 | =/usr/local/sbin/eessi-arch-guard: cannot execute: required file not found=, run by hand | The file is not the static binary for this architecture (an x86_64 file on aarch64, or a script).        | Install the binary that matches =uname -m=, or remove the =TaskProlog= line until then.                                                    |
 | =/usr/local/sbin/eessi-arch-guard: Permission denied=, run by hand                       | The copy is not executable; every task on the node fails to start.                                      | Install it again with =-m 755=.                                                                                                            |
+| Tasks fail to start with =eessi-arch-guard: no binary found= or a Python traceback in the =slurmd= log | =TaskProlog= names the console script of the Python package, not the binary. | Point =TaskProlog= at the binary of step 1. |
 | No line and no =EESSI_ARCH_GUARD_RELOADED= in a task that ran on another node type       | =slurmd= has not read the changed =slurm.conf=, or the submitting environment has =EESSI_ARCH_GUARD=0=. | Check =scontrol show config= for =TaskProlog=, and the job's environment.                                                                  |
 | =eessi-arch-guard: ... environment left as it was=                                       | A reload was needed and could not be made.                                                              | The rest of the line names the cause, and [[file:read-a-failure.org][Correct a failed reload]] the correction; the task ran with the environment it was submitted with. |
 

@@ -161,6 +161,7 @@ The first line is the node's target, and =EESSI_ARCH_GUARD_FAILED= prints nothin
 | No message and no marker, and the task runs another node's build                      | The guard did nothing: EESSI was not loaded, the detection was pinned with an override, or =EESSI_ARCH_GUARD=0= was set. | Run the step with =EESSI_ARCH_GUARD_VERBOSE=1=, below, to see which. |
 | =EESSI_ARCH_GUARD=0= in the task although the command set =1=                         | =srun --export=ALL,EESSI_ARCH_GUARD=0= does not replace a value that is already set, as seen with Slurm 23.11.4.         | Set or unset the variable in the shell you submit from.              |
 | =eessi-arch-guard: --timeout is not a positive number of seconds at most 2147483.647= | A wrapper passed =--timeout= with 0, a negative number, a number above 2147483.647, or text; the guard keeps 60 seconds. | Pass a number of seconds greater than 0 and at most 2147483.647.     |
+| =eessi-arch-guard: skipped, TimeoutError: the time limit passed in a call that did not return= | The guard itself was blocked past the time limit, most often in a read of a CernVM-FS or network mount that had stalled on the node; the task started with the environment it was submitted with. | Check the mount on that node, as in [[file:check-the-client-mount.org][Check the client mount and the site module path]], and run the step again. |
 
 =EESSI_ARCH_GUARD_VERBOSE=1= writes to stderr why the guard did nothing.
 Slurm does not pass a =TaskProlog='s stderr on, so run the guard by hand in the task.

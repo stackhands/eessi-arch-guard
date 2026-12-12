@@ -117,17 +117,21 @@ pub fn resolve(
 ) Resolved {
     var raw: ?[]const u8 = null;
     var source: []const u8 = "syslog";
+    // The command line and the configuration file are the site's: Slurm
+    // starts a prolog with no arguments, and the file is root-owned. The
+    // environment is the job's, so it names the target only when the site
+    // names none, and cannot redirect or silence the site's events.
     if (cli_text) |c| {
         raw = c;
         source = "--syslog";
-    } else if (env.get("EESSI_ARCH_GUARD_SYSLOG")) |ev| if (ev.len > 0) {
-        raw = ev;
-        source = "EESSI_ARCH_GUARD_SYSLOG";
-    };
-    // An empty environment value is unset, as an empty config value is.
-    if (raw == null) if (settings) |st| if (st.get("syslog")) |cv| if (cv.len > 0) {
+    } else if (settings) |st| if (st.get("syslog")) |cv| if (cv.len > 0) {
         raw = cv;
         source = "config syslog";
+    };
+    // An empty environment value is unset, as an empty config value is.
+    if (raw == null) if (env.get("EESSI_ARCH_GUARD_SYSLOG")) |ev| if (ev.len > 0) {
+        raw = ev;
+        source = "EESSI_ARCH_GUARD_SYSLOG";
     };
 
     var log_all = std.mem.eql(u8, env.get("EESSI_ARCH_GUARD_SYSLOG_ALL") orelse "", "1");
@@ -554,10 +558,42 @@ test "an empty syslog environment value keeps the site config target" {
     try std.testing.expectEqual(Scheme.journal_unix, from_config.target.?.scheme);
     try std.testing.expectEqualStrings("/run/systemd/journal/socket", from_config.target.?.host_or_path);
 
+    // A set environment value does not replace the site's target either.
     try env.put(a, "EESSI_ARCH_GUARD_SYSLOG", "syslog");
-    const from_env = resolve(a, null, env, settings);
-    try std.testing.expectEqual(Scheme.rfc5424_unix, from_env.target.?.scheme);
-    try std.testing.expectEqualStrings("/dev/log", from_env.target.?.host_or_path);
+    const still_config = resolve(a, null, env, settings);
+    try std.testing.expectEqual(Scheme.journal_unix, still_config.target.?.scheme);
+    try std.testing.expectEqualStrings("/run/systemd/journal/socket", still_config.target.?.host_or_path);
+
+    // An invalid one gives no warning: it is not read.
+    try env.put(a, "EESSI_ARCH_GUARD_SYSLOG", "bad://y");
+    const unread = resolve(a, null, env, settings);
+    try std.testing.expect(unread.target_warning == null);
+    try std.testing.expectEqual(Scheme.journal_unix, unread.target.?.scheme);
+
+    // --syslog replaces both.
+    const from_cli = resolve(a, "unix:///run/site.sock", env, settings);
+    try std.testing.expectEqualStrings("/run/site.sock", from_cli.target.?.host_or_path);
+}
+
+test "the syslog environment value applies when the config names no target" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var env: envmap.Map = .empty;
+    try env.put(a, "EESSI_ARCH_GUARD_SYSLOG", "syslog");
+
+    const no_config = resolve(a, null, env, null);
+    try std.testing.expectEqual(Scheme.rfc5424_unix, no_config.target.?.scheme);
+    try std.testing.expectEqualStrings("/dev/log", no_config.target.?.host_or_path);
+
+    // A config without the key, or with an empty value, names none.
+    var settings: std.StringArrayHashMapUnmanaged([]const u8) = .empty;
+    try settings.put(a, "syslog_all", "1");
+    const other_key = resolve(a, null, env, settings);
+    try std.testing.expectEqualStrings("/dev/log", other_key.target.?.host_or_path);
+    try settings.put(a, "syslog", "");
+    const empty_value = resolve(a, null, env, settings);
+    try std.testing.expectEqualStrings("/dev/log", empty_value.target.?.host_or_path);
 }
 
 test "emergency syslog message is the exception text" {

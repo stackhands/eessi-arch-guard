@@ -27,13 +27,14 @@ What eessi-arch-guard reports in each case: the marker it sets in the task's env
 | The time limit passed                                                                            | =SUBDIR->timeout=         | Its message. The command the decision was waiting for is killed.                                                         |
 | =SIGTERM= arrived during the decision                                                            | =SUBDIR->terminated=      | Its message, after the same kill.                                                                                        |
 | An unexpected exception                                                                          | unchanged                 | A skip line.                                                                                                             |
+| A call of the guard's own, such as a stat on a stalled mount, has not returned 5 seconds after the time limit | unchanged | The skip line =eessi-arch-guard: skipped, TimeoutError: the time limit passed in a call that did not return=, after what a chained prolog printed. The command the decision was waiting for is killed. |
 
 - =WAS= and =NOW= are the target the modules were loaded for and the node's target, each =EESSI_SOFTWARE_SUBDIR= alone, or =CPU ACCEL= or =CPU no accel= when the accelerators differ.
   =SUBDIR= is =EESSI_SOFTWARE_SUBDIR= alone.
   A side that is empty or holds a line break reads =unrecognized=.
 - A failure changes nothing else in the environment.
-- The exit status is 0 in every case, and 78 with =--strict= for a failure, a time limit, a =SIGTERM= and an unexpected exception.
-- With =SLURM_JOB_ID= set, the outcome is stored for the other tasks of the step on the node, except a timeout, a =SIGTERM= and an unexpected exception.
+- The exit status is 0 in every case, and 78 with =--strict= for a failure, a time limit, a =SIGTERM=, an unexpected exception and a call that did not return.
+- With =SLURM_JOB_ID= set, the outcome is stored for the other tasks of the step on the node, except a timeout, a =SIGTERM=, an unexpected exception and a call that did not return.
 
 ** Messages
 
