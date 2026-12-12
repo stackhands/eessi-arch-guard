@@ -1,0 +1,1 @@
+`--check-revision` reads both forms of `cvmfs_config stat` output: the table of plain `stat`, by its `REVISION` column, and the `File Catalog Revision: N (expires in ...)` line of `stat -v`. `--check-mount` counts the client's own mount, type `fuse` with the source `cvmfs2`, as a cvmfs mount. Both refused the output of a working client.

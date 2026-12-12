@@ -11,7 +11,9 @@ This reads text. It does not remount, and it does not change a repository.
 ** Before you start
 
 - A file that holds the output of =cvmfs_config stat REPO=, or the same lines saved from the client.
-  The revision is the line =Revision: N=. Some clients print =Catalog revision: N= or =Repository revision: N=.
+  Both forms the client prints are read.
+  Plain =cvmfs_config stat= prints a row of column names and a row of values, and the revision is the value under =REVISION=.
+  =cvmfs_config stat -v= prints one line for each fact, and the revision is the first line whose label ends in =Revision=, such as =File Catalog Revision: 34648 (expires in 3 minutes)=.
 - The =eessi-arch-guard= binary, as [[file:install-the-prolog.org][Install the prolog]] puts it on the node.
   =share/cvmfsrev.py= takes the same options and runs the same command.
 
@@ -40,7 +42,7 @@ This reads text. It does not remount, and it does not change a repository.
 
 | Message | Cause | What to do |
 |---|---|---|
-| =eessi-arch-guard: no revision in the stat output= | The file has none of the three revision lines. | Point =--stat= at the output of =cvmfs_config stat=. |
+| =eessi-arch-guard: no revision in the stat output= | The file has no =REVISION= column and no line whose label ends in =Revision=. | Point =--stat= at the output of =cvmfs_config stat=. |
 | =behind revision N is older than M= | The client catalog is older than =--min=. | Refresh the client and take a new stat file. |
 | =eessi-arch-guard: cannot read PATH: ...= | The stat file is missing. | Write it first. The command does not run =cvmfs_config= itself. |
 | =eessi-arch-guard: --min must be zero or more= | =--min= was negative. | Pass the revision you published, which is zero or more. |
