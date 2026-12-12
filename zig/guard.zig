@@ -2135,12 +2135,30 @@ fn safeComponent(c: *Ctx, s: []const u8) []const u8 {
     return c.arena.dupe(u8, hex[0..16]) catch "0000000000000000";
 }
 
+/// True for an existing directory of this user's with no permission bit for
+/// group or others, when the path is absolute and not a symbolic link.
+fn ownedPrivateDir(path: []const u8) bool {
+    if (!text.safeAbsolute(path)) return false;
+    const fd = fsx.openDir(fsx.cwd, path, false) catch return false;
+    defer sys.close(fd);
+    const st = fsx.fstat(fd) catch return false;
+    return st.uid == sys.getuid() and st.mode & 0o077 == 0;
+}
+
+/// Where the decision of a job step is kept. The guard never removes the
+/// file or its lock, so a directory that goes away with the job or the
+/// user's session comes first: a private TMPDIR, then a private
+/// XDG_RUNTIME_DIR, then TMPDIR as it is, then /tmp. With --strict it is
+/// the private restore workspace or none.
 pub fn cacheDirectory(c: *Ctx, env: Map) ?[]const u8 {
     if (c.strict) {
         var why: []const u8 = "";
         return restoreWorkBase(c, env, &why) catch null;
     }
     const tmp = env.get("TMPDIR") orelse empty;
+    if (ownedPrivateDir(tmp)) return tmp;
+    const runtime = env.get("XDG_RUNTIME_DIR") orelse empty;
+    if (ownedPrivateDir(runtime)) return runtime;
     if (tmp.len > 0 and text.safeAbsolute(tmp) and isDir(tmp)) return tmp;
     if (isDir("/tmp")) return "/tmp";
     return null;

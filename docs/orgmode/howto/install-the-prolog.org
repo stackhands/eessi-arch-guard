@@ -64,6 +64,18 @@ After that, a task that inherits the European Environment for Scientific Softwar
    The console script starts the bundled binary with the same arguments, so it serves =--shell= and every other option.
    The =TaskProlog= stays the file from step 1: it is the binary itself, with no interpreter start in front of it.
 
+5. Optional: have the site's =Epilog= remove what the guard leaves in =/tmp=.
+   For each job step the guard keeps its decision and a lock, two small files per node, and removes neither, because no task can tell whether another task of the step still has to read them.
+   A private =TMPDIR= of the job or a private =XDG_RUNTIME_DIR= takes them with it; in =/tmp= a job of thousands of steps leaves thousands of files until the node is cleaned.
+   Add this line to the script =Epilog= names in =slurm.conf=, which =slurmd= runs on each node at the end of a job:
+
+   #+begin_src sh
+   rm -f -- /tmp/.eessi-arch-guard."$SLURM_JOB_UID".*."$SLURM_JOB_ID".*
+   #+end_src
+
+   The names are =.eessi-arch-guard.UID.NODE.JOB.STEP.MODE.DIGEST=, so the pattern can also match a file of another job of the same user whose step number is this job's number.
+   That costs the other job one more decision and nothing else.
+
 ** Check that it worked
 
 Run the copy the way =slurmstepd= runs it, with no arguments, in an environment without EESSI:

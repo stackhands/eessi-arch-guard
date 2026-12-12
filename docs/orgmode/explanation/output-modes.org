@@ -56,7 +56,7 @@ where =STEP= is =SLURM_STEP_ID=, or =batch= without it, and =MODE= is =prolog= o
 Two tasks of one step on different processors or GPUs therefore decide apart.
 [[file:../reference/cli.org][The eessi-arch-guard command]] lists where the file is kept.
 
-The directory is one other users can write to, such as =/tmp=, so the guard opens the file and its lock without following a symbolic link, and trusts each only when it is a regular file of the user's, with one link and no permission bits for group or others.
+The directory can be one other users can write to, such as =/tmp=, so the guard opens the file and its lock without following a symbolic link, and trusts each only when it is a regular file of the user's, with one link and no permission bits for group or others.
 It writes the decision to a new file and renames it into place.
 A file that fails those checks makes the task decide on its own and write nothing through it.
 A stored decision that changes a name the guard never prints, or a name that starts with =LD_=, is not reused either.
