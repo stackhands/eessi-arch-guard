@@ -204,6 +204,11 @@ fn emergencyExit(kind: []const u8, detail: []const u8) noreturn {
     linux.exit_group(if (emergency_strict) strict_failure_exit else 0);
 }
 
+/// The skip line of a chained prolog that is still running at the time
+/// limit, named as Python's subprocess names a command that ran out of time.
+const chain_timeout_class = "TimeoutExpired";
+const chain_timeout_text = "the chained prolog exceeded the time limit";
+
 /// An OSError from running the chained prolog reaches Python's main, which
 /// prints the failed decision when --json is on the command line, with the
 /// exception class as the cause and its text as the message, and the skip
@@ -1649,6 +1654,9 @@ fn realMain(arena: Allocator, argv0: []const u8, argv: []const []const u8, envp:
     }, env);
     if (args.check_revision) return sitetools.runRevision(arena, args.stat, args.min);
 
+    // The time limit counts from here: it covers the chained prolog and
+    // the decision together.
+    const started_ms = guard.nowMs();
     var chain_out: []const u8 = "";
     const cfg = siteConfig(arena, invokedPath(arena, argv0));
     const config_status: []const u8 = if (cfg.settings != null)
@@ -1701,16 +1709,25 @@ fn realMain(arena: Allocator, argv0: []const u8, argv: []const []const u8, envp:
         }
     }
     for (notes.items) |n| writeMessage(arena, 2, n);
+    const t = resolveTimeout(arena, args.timeout, cfg.settings);
+    const deadline_ms = guard.deadlineAfter(started_ms, t.value);
     if (chain) |path| {
         if (!args.dry_run) {
             const envp_c = envmap.toEnvp(arena, env) catch envp;
+            // The chained prolog has what is left of the time limit. At the
+            // limit it gets SIGTERM, a second later SIGKILL, and the run
+            // ends with the skip line: the task starts without its lines.
+            const left = deadline_ms - guard.nowMs();
+            if (left <= 0) chainFailure(arena, env, chain_timeout_class, chain_timeout_text);
             const r = proc.run(arena, path, &.{path}, envp_c, .{
                 .stdout_limit = 64 << 20,
                 .stderr_limit = 64 << 20,
-                .timeout_ms = null,
+                .timeout_ms = @intCast(@min(left, std.math.maxInt(u32))),
+                .grace_ms = 1_000,
                 .new_session = false,
                 .exec_error = true,
             }) catch |err| {
+                if (err == error.TimedOut) chainFailure(arena, env, chain_timeout_class, chain_timeout_text);
                 if (sys.asError(err)) |se| {
                     const cls = switch (se) {
                         error.NotFound => "FileNotFoundError",
@@ -1739,7 +1756,6 @@ fn realMain(arena: Allocator, argv0: []const u8, argv: []const []const u8, envp:
         }
     }
 
-    const t = resolveTimeout(arena, args.timeout, cfg.settings);
     if (t.warning) |w| writeMessage(arena, 2, w);
     const sl = syslog.resolve(arena, args.syslog, env, cfg.settings);
     if (sl.target_warning) |w| writeMessage(arena, 2, w);
@@ -1752,7 +1768,7 @@ fn realMain(arena: Allocator, argv0: []const u8, argv: []const []const u8, envp:
         const step_id = env.get("SLURM_STEP_ID") orelse "batch";
         const local_id = env.get("SLURM_LOCALID");
         const cache_probe = guard.probeCacheReadonly(&ctx, env, args.shell);
-        const decision = guard.limitedDryRun(&ctx, env, t.value) catch {
+        const decision = guard.limitedDryRun(&ctx, env, deadline_ms) catch {
             emergencyWrite(guard.os_failure.class, guard.os_failure.text);
             return if (args.strict) strict_failure_exit else 0;
         };
@@ -1787,7 +1803,7 @@ fn realMain(arena: Allocator, argv0: []const u8, argv: []const []const u8, envp:
 
     // An OSError the decision does not catch: Python's main reports it as a
     // skip, after the chained output, and leaves the environment.
-    var outcome = guard.limitedDecide(&ctx, env, args.shell, t.value) catch {
+    var outcome = guard.limitedDecide(&ctx, env, args.shell, deadline_ms) catch {
         const was = env.get("EESSI_SOFTWARE_SUBDIR") orelse "";
         const failed = guard.failureOutcome(
             arena,

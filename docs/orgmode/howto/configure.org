@@ -31,7 +31,8 @@ Slurm starts a =TaskProlog= with no arguments, so these settings come from a con
    #+end_src
 
    =chain= runs first, as the job's user, with the task's environment; what it prints comes before the guard's lines, and when it exits with a status other than 0, the guard exits with that status and does not decide.
-   =timeout= is the limit of the decision in seconds.
+   =timeout= is the limit in seconds for the chained prolog and the decision together.
+   A chained prolog still running at the limit is stopped, and the guard prints =eessi-arch-guard: skipped, TimeoutExpired: the chained prolog exceeded the time limit= and exits 0: the task starts without the lines of the site prolog.
    [[file:../reference/configuration.org][The configuration file]] describes both keys.
 
 3. For a wrapper instead, write a file =task-prolog= that runs the site's prolog, stops on its failure, and then starts the guard:
@@ -151,6 +152,7 @@ site-failed
 | =eessi-arch-guard: config chain is not an absolute executable: /etc/slurm/task_prolog.site=                  | The =chain= path is relative, missing, or not executable.                                            | Give the absolute path, and =sudo chmod 755= the script.                           |
 | =eessi-arch-guard: config timeout is not a positive number of seconds at most 2147483.647=                   | =timeout= is 0, negative, above 2147483.647, or not a number; the guard uses 60 seconds and goes on. | Write a number of seconds greater than 0 and at most 2147483.647.                  |
 | =eessi-arch-guard: config value kept with its original bytes: KEY=                                           | The value of =KEY= is not UTF-8; it is kept as it is, and the other keys apply.                      | Write the value in UTF-8.                                                          |
+| =eessi-arch-guard: skipped, TimeoutExpired: the chained prolog exceeded the time limit= | The site prolog was still running when =timeout= seconds had passed since the guard started; the guard stopped it, and the task started without its lines. | Make the site prolog faster, or raise =timeout= to cover the site prolog and the decision. |
 | The task does not start, with the site prolog's message                                                      | The site prolog exited with a status other than 0, which the guard returns, so Slurm ends the task.  | Correct the site prolog: without the guard, Slurm would end the task the same way. |
 
 The warnings go to stderr, which Slurm discards for a =TaskProlog=, so run the check above after every change.

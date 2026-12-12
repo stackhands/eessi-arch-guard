@@ -104,6 +104,31 @@ class StrictStatusTests(unittest.TestCase):
         self.assertIn("print chain stopped", proc.stdout)
         self.assertEqual(harness.log_lines(self.site.log), [])
 
+    def test_chained_prolog_past_the_time_limit_is_a_skip(self):
+        # The chained prolog shares the time limit with the decision. One
+        # that never ends is stopped, and the task starts: status 0 and the
+        # skip line, and only --strict makes that a failure.
+        chain = os.path.join(self.site.root, "slow-prolog")
+        with open(chain, "w", encoding="utf-8") as handle:
+            handle.write("#!/bin/sh\necho 'export FROM_CHAIN=yes'\nexec sleep 30\n")
+        os.chmod(chain, 0o755)
+        line = (
+            "eessi-arch-guard: skipped, TimeoutExpired: "
+            "the chained prolog exceeded the time limit\n"
+        )
+        for strict, code in (([], 0), (["--strict"], STRICT_FAILURE_EXIT)):
+            with self.subTest(strict=strict):
+                started = time.monotonic()
+                proc = harness.run_guard(
+                    self.env(), [*strict, "--timeout", "0.3", "--chain", chain]
+                )
+                elapsed = time.monotonic() - started
+                self.assertEqual(proc.returncode, code, proc.stderr)
+                self.assertEqual(proc.stdout, "print " + line)
+                self.assertEqual(proc.stderr, "")
+                self.assertLess(elapsed, 10.0)
+                self.assertEqual(harness.log_lines(self.site.log), [])
+
 
 class ArchdetectRefusalTests(unittest.TestCase):
     def test_invalid_cpupath_and_accelpath_outputs_fail_and_honor_strict(self):

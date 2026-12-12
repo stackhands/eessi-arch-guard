@@ -1,8 +1,9 @@
 //! The decision: compare the loaded EESSI target with this node, and when
 //! they differ reload the module environment through the restore helper
 //! (this program run again with --restore) and return the delta. One
-//! deadline covers the cache lock, both archdetect runs and the helper; a
-//! SIGTERM during the decision kills the running child's process group.
+//! deadline, which main starts before the chained prolog, covers the cache
+//! lock, both archdetect runs and the helper; a SIGTERM during the decision
+//! kills the running child's process group.
 const std = @import("std");
 const linux = std.os.linux;
 const common = @import("zig_common");
@@ -2671,9 +2672,16 @@ pub fn dryRunDecide(c: *Ctx, env: Map) Stop!DryRunDecision {
     };
 }
 
-/// Evaluate a dry-run decision under one deadline without touching the cache.
-pub fn limitedDryRun(c: *Ctx, env: Map, timeout_s: f64) error{Os}!DryRunDecision {
-    var limit: Limit = .{ .deadline_ms = nowMs() + @as(i64, @intFromFloat(@min(timeout_s * 1000.0, 9.2e15))) };
+/// The `nowMs` reading `timeout_s` seconds after `start_ms`: the deadline of
+/// a run that started at `start_ms`.
+pub fn deadlineAfter(start_ms: i64, timeout_s: f64) i64 {
+    return start_ms +| @as(i64, @intFromFloat(@min(timeout_s * 1000.0, 9.2e15)));
+}
+
+/// Evaluate a dry-run decision under the deadline `deadline_ms`, a `nowMs`
+/// reading, without touching the cache.
+pub fn limitedDryRun(c: *Ctx, env: Map, deadline_ms: i64) error{Os}!DryRunDecision {
+    var limit: Limit = .{ .deadline_ms = deadline_ms };
     c.limit = &limit;
     installLimit(&limit);
     defer {
@@ -2688,10 +2696,11 @@ pub fn limitedDryRun(c: *Ctx, env: Map, timeout_s: f64) error{Os}!DryRunDecision
     };
 }
 
-/// The decision under one deadline. A timeout or SIGTERM is not cached.
-pub fn limitedDecide(c: *Ctx, env: Map, shell: bool, timeout_s: f64) error{Os}!Outcome {
+/// The decision under the deadline `deadline_ms`, a `nowMs` reading. A
+/// timeout or SIGTERM is not cached.
+pub fn limitedDecide(c: *Ctx, env: Map, shell: bool, deadline_ms: i64) error{Os}!Outcome {
     last_cached = false;
-    var limit: Limit = .{ .deadline_ms = nowMs() + @as(i64, @intFromFloat(@min(timeout_s * 1000.0, 9.2e15))) };
+    var limit: Limit = .{ .deadline_ms = deadline_ms };
     c.limit = &limit;
     installLimit(&limit);
     defer {
