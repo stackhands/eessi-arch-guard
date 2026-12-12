@@ -294,6 +294,7 @@ The rows above describe the Python guard at 0.2.0. The binary keeps everything a
 | `--version` | the version | the same version, then the build: `VERSION (TARGET, MODE, zig ZIG_VERSION, COMMIT)`; COMMIT comes from `-Dcommit`, `unknown` without it |
 | restore helper | `python3 -I -X utf8 eessi_arch_guard.py --restore` | the same binary with `--restore`; the request and reply keep their JSON shape |
 | the chained prolog's stdin | inherited | `/dev/null` |
+| a system call of the guard's own that does not return, such as a stat on a stalled mount | blocks past the time limit, which is checked only between steps and in waits for a command | a watchdog thread ends the run 5 seconds after the limit: `skipped, TimeoutError: the time limit passed in a call that did not return`, exit 0 (78 with `--strict`) |
 | the chained prolog and the time limit | the chained prolog runs without a limit, and the time limit counts from the start of the decision | the time limit counts from the start of the program and covers the chained prolog too; a chained prolog still running at the limit gets `SIGTERM`, a second later `SIGKILL`, and the guard prints `skipped, TimeoutExpired: the chained prolog exceeded the time limit` and exits 0 (78 with `--strict`) |
 | the config file size | no size cap | at most 1 MiB is read |
 | a config read error | the `OSError` text | `PATH: ErrorName` |

@@ -71,6 +71,15 @@ At the deadline, or on =SIGTERM=, the guard kills that process group with =SIGKI
 After the kill, the guard waits up to 5 seconds for the pipe to close and up to 5 seconds twice more for the process, 15 seconds in all at most.
 A decision that has finished when the signal comes is still the result, and is still stored.
 
+The deadline is checked between the steps of the decision and in the waits for a command and for the lock.
+A system call of the guard's own is outside those checks: a stat or a read on a network or CernVM-FS mount that has stalled does not return, and a signal handler cannot end it, because the kernel runs a handler only when the call returns.
+So a second thread, the watchdog, keeps the same deadline from the start of the program.
+Five seconds after the deadline, unless the result is already being written, it kills the process group of the running command, prints what a chained prolog printed and the skip line =eessi-arch-guard: skipped, TimeoutError: the time limit passed in a call that did not return=, and ends the process with status 0, or 78 with =--strict=.
+The five seconds leave the ordinary path the time to name the cause in =EESSI_ARCH_GUARD_FAILED=.
+The watchdog writes no syslog event, and it leaves the skip line out when the descriptor it goes to is a pipe that takes no byte.
+It does not run for =--check-submit=, =--check-mount=, =--check-revision= and =--restore=.
+A call that not even =SIGKILL= ends, such as a request a FUSE daemon has read and never answers, holds the process until the mount answers or is aborted; nothing in the process can end it.
+
 ** What was considered and turned down
 
 - /Writing the message to stderr in prolog mode./

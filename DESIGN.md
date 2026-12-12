@@ -94,6 +94,7 @@ These were rejected before this repo existed. The new information does not reviv
 | A module has no build for this target | Loud failure. Nothing from the restore is applied. When one load of all the modules fails, they are loaded again one call each, in order, so a module from a tree an earlier module adds (EESSI-extend and the user's installations) still loads, and the message names every module that fails rather than the first Lmod error. The list stops after 32. |
 | A changed variable cannot be expressed as a prolog line | Loud failure. No partial delta. |
 | Any unexpected exception | One skip line, exit 0 (78 with `--strict`). |
+| A system call of the program's own, such as a stat on a stalled mount, has not returned 5 seconds after the deadline | A watchdog thread SIGKILLs the waited-on process group, writes one skip line with `write`, and ends the process with `exit_group`: exit 0 (78 with `--strict`), nothing cached, no syslog event. |
 | The decision is still running at the deadline | `->timeout`, the waited-on process group is SIGKILLed, exit 0 (78 with `--strict`), nothing cached. |
 | `SIGTERM` during the decision | `->terminated`, the same kill, exit 0 (78 with `--strict`), nothing cached. |
 | Chained prolog is still running at the deadline | It gets SIGTERM, a second later SIGKILL, and its output is dropped. One skip line, exit 0 (78 with `--strict`): the task starts without the site prolog's lines. |

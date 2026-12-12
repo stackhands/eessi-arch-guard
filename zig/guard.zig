@@ -133,8 +133,6 @@ pub const Limit = struct {
     /// Set while a finished decision is written to the cache, which neither
     /// the deadline nor SIGTERM interrupts.
     committing: std.atomic.Value(bool) = .init(false),
-    /// The process group of the command the decision is running, 0 for none.
-    child_pgid: std.atomic.Value(i32) = .init(0),
     /// The SIGTERM action to put back when the decision ends.
     previous: linux.Sigaction = undefined,
 
@@ -154,18 +152,30 @@ pub const Limit = struct {
 
 var active_limit: ?*Limit = null;
 
+/// The process group of the command the decision is running, 0 for none.
+/// It is not a field of `Limit`: the watchdog thread reads it, and a
+/// `Limit` is gone from the stack once its decision has returned.
+var child_pgid: std.atomic.Value(i32) = .init(0);
+
 /// Stop the process group of a command the decision is running, if any,
 /// before an emergency exit; system calls only, safe in a handler.
 pub fn stopChild() void {
-    const l = active_limit orelse return;
-    common.proc.stopGroup(l.child_pgid.load(.seq_cst));
+    common.proc.stopGroup(child_pgid.load(.seq_cst));
+}
+
+/// Kill the process group of a command the decision is running, if any,
+/// without waiting for it to end: only kill system calls on one atomic
+/// value, so the watchdog thread may call it while the main thread is
+/// blocked.
+pub fn killChild() void {
+    common.proc.killGroup(child_pgid.load(.seq_cst), .KILL);
 }
 
 fn onTerm(_: linux.SIG) callconv(.c) void {
     const l = active_limit orelse return;
     l.terminated.store(true, .seq_cst);
     if (l.committing.load(.seq_cst)) return;
-    common.proc.killGroup(l.child_pgid.load(.seq_cst), .KILL);
+    common.proc.killGroup(child_pgid.load(.seq_cst), .KILL);
 }
 
 fn installLimit(l: *Limit) void {
@@ -310,7 +320,7 @@ fn runExe(c: *Ctx, exe: []const u8, argv: []const []const u8, envp: proc.Envp, i
         opts.timeout_ms = @intCast(@min(left, std.math.maxInt(u32)));
         opts.grace_ms = 0;
         opts.cancel = &l.terminated;
-        opts.pgid_out = &l.child_pgid;
+        opts.pgid_out = &child_pgid;
     }
     const r = proc.run(c.arena, exe, argv, envp, opts) catch |err| switch (err) {
         error.TimedOut => return error.Deadline,
