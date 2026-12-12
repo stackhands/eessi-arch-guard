@@ -48,9 +48,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # No Zig cache in a release job: a cache entry is writable by any
+      # workflow run on the default branch, and a release builds from source.
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: 0.17.1
+          use-cache: false
       # The suite runs on the interpreter CI proves, not the runner's system
       # Python, whose setuptools predates the SPDX license expression in
       # pyproject.toml.
