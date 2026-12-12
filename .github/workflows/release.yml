@@ -63,13 +63,17 @@ jobs:
       # The Lua tests skip without lua and the JSON tests without jsonschema.
       - name: Install Lua test interpreter
         run: sudo apt-get update && sudo apt-get install --yes lua5.4
-      - run: python -m pip install jsonschema
+      # jsonschema for the tests, setuptools for build_ext and auditwheel for
+      # the wheel check, each pinned by hash.
+      - name: Python packages for the tests and the wheel check
+        run: |
+          python -m pip install --require-hashes --only-binary :all: \
+            -r .github/requirements-release.txt
       - run: zig fmt --check build.zig build.zig.zon zig
       - run: zig build test --summary all
       - uses: ./.github/actions/allow-userns
       - name: Python suite against the binary
         run: |
-          python -m pip install --upgrade setuptools
           python setup.py build_ext --inplace
           zig build -Drelease=true
           bash tests/build_version.sh
@@ -110,7 +114,6 @@ jobs:
           output-dir: dist
       - name: check the wheels
         run: |
-          python -m pip install --quiet auditwheel
           test "$(ls dist/*.whl | wc -l)" -eq 2
           for wheel in dist/*.whl; do
             python tools/check_wheel.py "$wheel"
