@@ -73,6 +73,8 @@ To inspect the configuration, =chain= validation, cache state, and target decisi
 /usr/local/sbin/eessi-arch-guard --dry-run
 #+end_src
 
+The dry run stops before the reload. With =decision: reloaded= it has not asked Lmod whether each loaded module exists for the target of this node, so a real run can still end with =not available for this target= and, under =--strict=, with status 78. =--check-submit --target TARGET= asks that question without a reload.
+
 #+begin_example
 mode: prolog
 strict: false

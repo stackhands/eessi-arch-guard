@@ -1,0 +1,1 @@
+The reference and the configuration how-to say that `--dry-run` stops before the reload, so `decision: reloaded` does not answer whether each loaded module exists for the target of the node; `--check-submit` does. The revision how-to lists the status 2 of `--check-revision` without `--stat`.

@@ -27,6 +27,7 @@ This reads text. It does not remount, and it does not change a repository.
    #+end_src
 
    With no =--min=, the command prints =revision N= and exits 0, whatever N is.
+   Without =--stat= it prints =eessi-arch-guard: --check-revision needs --stat FILE= and exits 2.
    That is the whole of the default. Nothing is compared.
 
 2. Gate a job on a revision you just published:
