@@ -2,6 +2,18 @@
 
 <!-- towncrier release notes start -->
 
+## [0.5.1] - 2026-12-12
+
+### Bugfixes
+
+- `--check-revision` reads both forms of `cvmfs_config stat` output: the table of plain `stat`, by its `REVISION` column, and the `File Catalog Revision: N (expires in ...)` line of `stat -v`. `--check-mount` counts the client's own mount, type `fuse` with the source `cvmfs2`, as a cvmfs mount. Both refused the output of a working client.
+
+### Docs
+
+- Every page carries a meta description taken from its first paragraph, the explanation figures have a dark rendering that the dark theme shows, and the landing-page strip and keyboard focus rings are readable in it.
+- The configuration reference now describes the [[env]] site rules, and the command reference lists the exit statuses of --check-mount and --check-revision and the order in which the modes take precedence.
+
+
 ## [0.5.0] - 2026-12-08
 
 ### Features
