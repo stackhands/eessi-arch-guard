@@ -37,3 +37,22 @@ leaves to a person.
    SHA is the first 7 characters of the tagged commit).
 8. Publish the draft, then update the EasyBuild recipe's version and
    checksums and test-install it.
+
+## What protects a release
+
+The ancestry check at the start of the `release` workflow stops a tag pushed
+on the wrong commit by mistake. It does not stop a person with write access
+who tags a commit carrying its own edited `release.yml`: the workflow that
+runs is the one in the tagged commit, and that copy can drop the check.
+Repository settings cover that case:
+
+- a tag ruleset on `v*` that restricts who creates, moves or deletes release
+  tags.
+- the `release` environment, which the job holding `contents: write`,
+  `id-token: write` and `attestations: write` runs in. The environment has a
+  required reviewer and a deployment rule that admits `v*` tags only, so no
+  workflow copy reaches those permissions without a second person approving
+  the run.
+
+The publish job waits for an approval of its `release` deployment; approve
+it after checking the run is for the tag just pushed.

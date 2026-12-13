@@ -1,8 +1,10 @@
 //! eessi-arch-guard: a Slurm TaskProlog that reloads the EESSI module
 //! environment when the loaded CPU or accelerator target is not this
 //! node's. It exits 0 on every path a prolog can take, unless --strict asks
-//! for 78 on a failed decision: a panic, a crash signal or a failed write
-//! prints one skip line instead of killing the task.
+//! for 78 on a failed decision or a chained prolog gives its own status: a
+//! panic, a crash signal, a failed write or a call that does not return by
+//! the time limit prints one skip line instead of killing or holding the
+//! task.
 const std = @import("std");
 const linux = std.os.linux;
 const build_options = @import("build_options");
@@ -189,11 +191,141 @@ fn localTaskZero(envp: proc.Envp) bool {
 /// Output a chained prolog gave and that is not yet written: Python's main
 /// writes it before the skip line, so an emergency does too.
 var emergency_chain: []const u8 = "";
+/// Set once `emergency_chain` holds the chained output, so the watchdog
+/// thread reads the slice only after the main thread has finished writing
+/// it.
+var emergency_chain_ready: std.atomic.Value(bool) = .init(false);
+
+// ---- the watchdog --------------------------------------------------------
+//
+// The deadline of `guard.Limit` is checked between the steps of a decision
+// and in the waits for a command and for the cache lock. A system call of
+// this program's own that does not return, such as a stat on a stalled
+// network or CernVM-FS mount, is past all of those checks, and a signal
+// handler does not help: the kernel runs a handler only when the call
+// returns, and such a wait ends for a fatal signal alone. So a second
+// thread keeps the time. It shares no lock and no allocator with the main
+// thread, and at the deadline it makes only kill, write and exit_group
+// calls on values that were complete before it could read them; exit_group
+// ends the main thread wherever it is blocked.
+
+/// How long after the deadline the watchdog ends the run. Until then the
+/// decision's own timeout path has the time to kill its command, read the
+/// cache and print a failed decision that names the cause.
+pub const watchdog_grace_ms: i64 = 5_000;
+/// The longest single sleep of the watchdog thread, so that it sees a
+/// deadline moved by the configuration file within this time.
+const watchdog_slice_ms: i64 = 100;
+const watchdog_class = "TimeoutError";
+const watchdog_text = "the time limit passed in a call that did not return";
+
+const owner_none: u8 = 0;
+const owner_main: u8 = 1;
+const owner_watchdog: u8 = 2;
+
+/// The `guard.nowMs` reading at which the watchdog ends the run.
+var watchdog_deadline_ms: std.atomic.Value(i64) = .init(std.math.maxInt(i64));
+/// Which thread writes the result of the run: the first to take it. It
+/// keeps a skip line of the watchdog from following or cutting a result.
+var output_owner: std.atomic.Value(u8) = .init(owner_none);
+/// The thread id of the watchdog, 0 before it runs.
+var watchdog_tid: std.atomic.Value(i32) = .init(0);
+
+/// True when `who` is the first to take the result, or has it already.
+fn takeOutput(who: u8) bool {
+    const was = output_owner.cmpxchgStrong(owner_none, who, .seq_cst, .seq_cst) orelse return true;
+    return was == who;
+}
+
+/// Take the result for the calling thread before it writes it: from here
+/// the watchdog no longer ends the run. When the watchdog has taken it, the
+/// run is ending with the skip line, and the main thread waits here for
+/// that exit; the watchdog thread itself, in a panic of its own, goes on.
+fn ownOutput() void {
+    if (takeOutput(owner_main)) return;
+    if (linux.gettid() == watchdog_tid.load(.seq_cst)) return;
+    while (true) {
+        const ts: linux.timespec = .{ .sec = 3600, .nsec = 0 };
+        _ = linux.nanosleep(&ts, null);
+    }
+}
+
+/// Sleep until the `guard.nowMs` reading in `deadline` has passed, reading
+/// it again after each sleep of at most `watchdog_slice_ms`.
+fn sleepUntil(deadline: *const std.atomic.Value(i64)) void {
+    while (true) {
+        const left = deadline.load(.seq_cst) -| guard.nowMs();
+        if (left <= 0) return;
+        const ts: linux.timespec = .{ .sec = 0, .nsec = @intCast(@min(left, watchdog_slice_ms) * std.time.ns_per_ms) };
+        _ = linux.nanosleep(&ts, null);
+    }
+}
+
+/// The watchdog thread: at its deadline, unless the main thread is already
+/// writing the result, kill the command the decision runs, write the
+/// chained output and the skip line, and exit 0, or 78 with --strict, as
+/// `emergencyExit` does. Nothing here allocates or takes a lock.
+fn watchdogMain() void {
+    watchdog_tid.store(linux.gettid(), .seq_cst);
+    sleepUntil(&watchdog_deadline_ms);
+    if (!takeOutput(owner_watchdog)) return;
+    guard.killChild();
+    // The skip line goes where `emergencyWrite` sends it. A pipe there that
+    // takes no byte may be what the main thread is blocked on, and the line
+    // is then left out, so that this exit is not held by the same pipe.
+    const line_fd: sys.fd_t = if (emergency_shell and !emergency_json) 2 else 1;
+    if (writableNow(line_fd)) {
+        if (emergency_json) {
+            emergencyWriteJson(watchdog_class);
+        } else {
+            if (emergency_chain_ready.load(.seq_cst)) {
+                const chained = emergency_chain;
+                if (chained.len > 0) {
+                    cli.put(1, chained);
+                    if (chained[chained.len - 1] != '\n') cli.put(1, "\n");
+                }
+            }
+            emergencyWrite(watchdog_class, watchdog_text);
+        }
+    }
+    linux.exit_group(if (emergency_strict) strict_failure_exit else 0);
+}
+
+/// Whether a short write to `fd` returns at once: false only for a
+/// descriptor, such as a full pipe, that poll reports as not ready.
+fn writableNow(fd: sys.fd_t) bool {
+    var fds = [_]linux.pollfd{.{ .fd = fd, .events = linux.POLL.OUT, .revents = 0 }};
+    const rc = linux.poll(&fds, 1, 0);
+    return linux.errno(rc) != .SUCCESS or rc != 0;
+}
+
+/// Start the watchdog thread, to end the run `watchdog_grace_ms` after
+/// `deadline_ms`. A thread starts with the signal mask of the one that made
+/// it, so the signals sent to the process are blocked around the spawn: a
+/// SIGTERM or SIGINT then interrupts the main thread's wait and runs its
+/// handler there. The signals of a crash stay open, for `onCrash`. Without
+/// a thread the run goes on as it would without a watchdog.
+fn startWatchdog(deadline_ms: i64) void {
+    setWatchdogDeadline(deadline_ms);
+    var all = linux.sigfillset();
+    for ([_]linux.SIG{ .SEGV, .BUS, .ILL, .FPE }) |s| linux.sigdelset(&all, s);
+    var before: linux.sigset_t = undefined;
+    _ = linux.sigprocmask(linux.SIG.BLOCK, &all, &before);
+    defer _ = linux.sigprocmask(linux.SIG.SETMASK, &before, null);
+    const thread = std.Thread.spawn(.{ .stack_size = 256 * 1024 }, watchdogMain, .{}) catch return;
+    thread.detach();
+}
+
+/// Move the watchdog to `watchdog_grace_ms` after `deadline_ms`.
+fn setWatchdogDeadline(deadline_ms: i64) void {
+    watchdog_deadline_ms.store(deadline_ms +| watchdog_grace_ms, .seq_cst);
+}
 
 /// Python's main on an uncaught exception: stop any command the decision
 /// started, write the chained output, then the skip line, and exit 0 (or
 /// the strict status).
 fn emergencyExit(kind: []const u8, detail: []const u8) noreturn {
+    ownOutput();
     guard.stopChild();
     if (emergency_json) {
         emergencyWriteJson(kind);
@@ -204,6 +336,11 @@ fn emergencyExit(kind: []const u8, detail: []const u8) noreturn {
     linux.exit_group(if (emergency_strict) strict_failure_exit else 0);
 }
 
+/// The skip line of a chained prolog that is still running at the time
+/// limit, named as Python's subprocess names a command that ran out of time.
+const chain_timeout_class = "TimeoutExpired";
+const chain_timeout_text = "the chained prolog exceeded the time limit";
+
 /// An OSError from running the chained prolog reaches Python's main, which
 /// prints the failed decision when --json is on the command line, with the
 /// exception class as the cause and its text as the message, and the skip
@@ -212,6 +349,7 @@ fn chainFailure(arena: Allocator, env: envmap.Map, kind: []const u8, detail: []c
     if (!emergency_json) emergencyExit(kind, detail);
     const failed = guard.failureOutcome(arena, env.get("EESSI_SOFTWARE_SUBDIR") orelse "", kind, detail, null);
     const code: u8 = if (emergency_strict) strict_failure_exit else 0;
+    ownOutput();
     jsonout.emit(arena, failed, env, false, emergency_strict, emergency_json_shell, code);
     linux.exit_group(code);
 }
@@ -780,6 +918,7 @@ fn writeMessage(arena: Allocator, fd: sys.fd_t, msg: []const u8) void {
 }
 
 fn writeStdout(chain_out: []const u8, body: []const u8) void {
+    ownOutput();
     emergency_chain = "";
     if (chain_out.len > 0) {
         cli.put(1, chain_out);
@@ -1649,6 +1788,15 @@ fn realMain(arena: Allocator, argv0: []const u8, argv: []const []const u8, envp:
     }, env);
     if (args.check_revision) return sitetools.runRevision(arena, args.stat, args.min);
 
+    // The time limit counts from here: it covers the chained prolog and
+    // the decision together.
+    const started_ms = guard.nowMs();
+    // The watchdog keeps the same limit for the calls of this program that
+    // no deadline check reaches, the read of the configuration file among
+    // them, so it starts with the limit of the command line and moves once
+    // the file is read. --check-submit is a command a person runs, not a
+    // prolog: it has no skip line and no watchdog.
+    if (!args.check_submit) startWatchdog(guard.deadlineAfter(started_ms, resolveTimeout(arena, args.timeout, null).value));
     var chain_out: []const u8 = "";
     const cfg = siteConfig(arena, invokedPath(arena, argv0));
     const config_status: []const u8 = if (cfg.settings != null)
@@ -1701,16 +1849,26 @@ fn realMain(arena: Allocator, argv0: []const u8, argv: []const []const u8, envp:
         }
     }
     for (notes.items) |n| writeMessage(arena, 2, n);
+    const t = resolveTimeout(arena, args.timeout, cfg.settings);
+    const deadline_ms = guard.deadlineAfter(started_ms, t.value);
+    setWatchdogDeadline(deadline_ms);
     if (chain) |path| {
         if (!args.dry_run) {
             const envp_c = envmap.toEnvp(arena, env) catch envp;
+            // The chained prolog has what is left of the time limit. At the
+            // limit it gets SIGTERM, a second later SIGKILL, and the run
+            // ends with the skip line: the task starts without its lines.
+            const left = deadline_ms - guard.nowMs();
+            if (left <= 0) chainFailure(arena, env, chain_timeout_class, chain_timeout_text);
             const r = proc.run(arena, path, &.{path}, envp_c, .{
                 .stdout_limit = 64 << 20,
                 .stderr_limit = 64 << 20,
-                .timeout_ms = null,
+                .timeout_ms = @intCast(@min(left, std.math.maxInt(u32))),
+                .grace_ms = 1_000,
                 .new_session = false,
                 .exec_error = true,
             }) catch |err| {
+                if (err == error.TimedOut) chainFailure(arena, env, chain_timeout_class, chain_timeout_text);
                 if (sys.asError(err)) |se| {
                     const cls = switch (se) {
                         error.NotFound => "FileNotFoundError",
@@ -1732,6 +1890,7 @@ fn realMain(arena: Allocator, argv0: []const u8, argv: []const []const u8, envp:
             };
             chain_out = r.stdout;
             emergency_chain = chain_out;
+            emergency_chain_ready.store(true, .seq_cst);
             if (code != 0) {
                 writeStdout(chain_out, "");
                 return code;
@@ -1739,7 +1898,6 @@ fn realMain(arena: Allocator, argv0: []const u8, argv: []const []const u8, envp:
         }
     }
 
-    const t = resolveTimeout(arena, args.timeout, cfg.settings);
     if (t.warning) |w| writeMessage(arena, 2, w);
     const sl = syslog.resolve(arena, args.syslog, env, cfg.settings);
     if (sl.target_warning) |w| writeMessage(arena, 2, w);
@@ -1752,7 +1910,8 @@ fn realMain(arena: Allocator, argv0: []const u8, argv: []const []const u8, envp:
         const step_id = env.get("SLURM_STEP_ID") orelse "batch";
         const local_id = env.get("SLURM_LOCALID");
         const cache_probe = guard.probeCacheReadonly(&ctx, env, args.shell);
-        const decision = guard.limitedDryRun(&ctx, env, t.value) catch {
+        const decision = guard.limitedDryRun(&ctx, env, deadline_ms) catch {
+            ownOutput();
             emergencyWrite(guard.os_failure.class, guard.os_failure.text);
             return if (args.strict) strict_failure_exit else 0;
         };
@@ -1781,13 +1940,14 @@ fn realMain(arena: Allocator, argv0: []const u8, argv: []const []const u8, envp:
             .exit_code = exit_code,
         };
         const body = (if (args.json) renderDryRunJson(arena, report) else renderDryRunText(arena, report)) catch oom();
+        ownOutput();
         cli.put(1, body);
         return exit_code;
     }
 
     // An OSError the decision does not catch: Python's main reports it as a
     // skip, after the chained output, and leaves the environment.
-    var outcome = guard.limitedDecide(&ctx, env, args.shell, t.value) catch {
+    var outcome = guard.limitedDecide(&ctx, env, args.shell, deadline_ms) catch {
         const was = env.get("EESSI_SOFTWARE_SUBDIR") orelse "";
         const failed = guard.failureOutcome(
             arena,
@@ -1799,6 +1959,7 @@ fn realMain(arena: Allocator, argv0: []const u8, argv: []const []const u8, envp:
         syslog.emitEmergency(arena, sl, env, guard.os_failure.class, guard.os_failure.text, args.strict);
         const code: u8 = if (args.strict) strict_failure_exit else 0;
         if (args.json) {
+            ownOutput();
             jsonout.emit(arena, failed, env, false, args.strict, args.shell, code);
         } else {
             writeStdout(chain_out, "");
@@ -1825,6 +1986,7 @@ fn realMain(arena: Allocator, argv0: []const u8, argv: []const []const u8, envp:
     if (std.mem.eql(u8, env.get("EESSI_ARCH_GUARD_VERBOSE") orelse empty, "1")) if (outcome.detail) |d| if (d.len > 0) writeMessage(arena, 2, d);
     const code: u8 = if (args.strict and outcome.kind == .failed) strict_failure_exit else 0;
     if (args.json) {
+        ownOutput();
         jsonout.emit(arena, outcome, env, guard.last_cached, args.strict, args.shell, code);
     } else {
         writeStdout(chain_out, body);
@@ -2309,4 +2471,50 @@ test "formatEmergencyLine truncates long detail and replaces invalid UTF-8" {
 
     const bad = formatEmergencyLine(&buf, "OSError", "bad\xff\nmsg\x7f  ");
     try std.testing.expectEqualStrings("eessi-arch-guard: skipped, OSError: bad? msg", bad);
+}
+
+test "the watchdog sleeps to its deadline and sees a deadline moved earlier" {
+    var near: std.atomic.Value(i64) = .init(guard.nowMs() + 150);
+    const started = guard.nowMs();
+    sleepUntil(&near);
+    try std.testing.expect(guard.nowMs() - started >= 150);
+
+    // A deadline a minute away, moved into the past while the thread sleeps.
+    var far: std.atomic.Value(i64) = .init(guard.nowMs() + 60_000);
+    const sleeper = try std.Thread.spawn(.{}, sleepUntil, .{&far});
+    const moved = guard.nowMs();
+    far.store(moved, .seq_cst);
+    sleeper.join();
+    try std.testing.expect(guard.nowMs() - moved < 50 * watchdog_slice_ms);
+}
+
+test "the watchdog deadline is the grace after the time limit" {
+    defer watchdog_deadline_ms.store(std.math.maxInt(i64), .seq_cst);
+    setWatchdogDeadline(1_000);
+    try std.testing.expectEqual(1_000 + watchdog_grace_ms, watchdog_deadline_ms.load(.seq_cst));
+    setWatchdogDeadline(std.math.maxInt(i64));
+    try std.testing.expectEqual(std.math.maxInt(i64), watchdog_deadline_ms.load(.seq_cst));
+}
+
+test "writableNow is false for a full pipe only" {
+    var fds: [2]i32 = undefined;
+    try std.testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.pipe2(&fds, .{ .NONBLOCK = true })));
+    defer sys.close(fds[0]);
+    defer sys.close(fds[1]);
+    try std.testing.expect(writableNow(fds[1]));
+    const block: [4096]u8 = @splat('x');
+    while (linux.errno(linux.write(fds[1], &block, block.len)) == .SUCCESS) {}
+    try std.testing.expect(!writableNow(fds[1]));
+}
+
+test "the first thread to take the output keeps it" {
+    defer output_owner.store(owner_none, .seq_cst);
+    output_owner.store(owner_none, .seq_cst);
+    try std.testing.expect(takeOutput(owner_main));
+    try std.testing.expect(takeOutput(owner_main));
+    try std.testing.expect(!takeOutput(owner_watchdog));
+    output_owner.store(owner_none, .seq_cst);
+    try std.testing.expect(takeOutput(owner_watchdog));
+    try std.testing.expect(takeOutput(owner_watchdog));
+    try std.testing.expect(!takeOutput(owner_main));
 }

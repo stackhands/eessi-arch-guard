@@ -1,8 +1,9 @@
 //! The decision: compare the loaded EESSI target with this node, and when
 //! they differ reload the module environment through the restore helper
 //! (this program run again with --restore) and return the delta. One
-//! deadline covers the cache lock, both archdetect runs and the helper; a
-//! SIGTERM during the decision kills the running child's process group.
+//! deadline, which main starts before the chained prolog, covers the cache
+//! lock, both archdetect runs and the helper; a SIGTERM during the decision
+//! kills the running child's process group.
 const std = @import("std");
 const linux = std.os.linux;
 const common = @import("zig_common");
@@ -132,8 +133,6 @@ pub const Limit = struct {
     /// Set while a finished decision is written to the cache, which neither
     /// the deadline nor SIGTERM interrupts.
     committing: std.atomic.Value(bool) = .init(false),
-    /// The process group of the command the decision is running, 0 for none.
-    child_pgid: std.atomic.Value(i32) = .init(0),
     /// The SIGTERM action to put back when the decision ends.
     previous: linux.Sigaction = undefined,
 
@@ -153,18 +152,30 @@ pub const Limit = struct {
 
 var active_limit: ?*Limit = null;
 
+/// The process group of the command the decision is running, 0 for none.
+/// It is not a field of `Limit`: the watchdog thread reads it, and a
+/// `Limit` is gone from the stack once its decision has returned.
+var child_pgid: std.atomic.Value(i32) = .init(0);
+
 /// Stop the process group of a command the decision is running, if any,
 /// before an emergency exit; system calls only, safe in a handler.
 pub fn stopChild() void {
-    const l = active_limit orelse return;
-    common.proc.stopGroup(l.child_pgid.load(.seq_cst));
+    common.proc.stopGroup(child_pgid.load(.seq_cst));
+}
+
+/// Kill the process group of a command the decision is running, if any,
+/// without waiting for it to end: only kill system calls on one atomic
+/// value, so the watchdog thread may call it while the main thread is
+/// blocked.
+pub fn killChild() void {
+    common.proc.killGroup(child_pgid.load(.seq_cst), .KILL);
 }
 
 fn onTerm(_: linux.SIG) callconv(.c) void {
     const l = active_limit orelse return;
     l.terminated.store(true, .seq_cst);
     if (l.committing.load(.seq_cst)) return;
-    common.proc.killGroup(l.child_pgid.load(.seq_cst), .KILL);
+    common.proc.killGroup(child_pgid.load(.seq_cst), .KILL);
 }
 
 fn installLimit(l: *Limit) void {
@@ -226,10 +237,11 @@ pub const Ran = struct {
 pub const default_path = "/bin:/usr/bin";
 
 /// Look up `name` along `env`'s `PATH`, defaulting to `default_path` when
-/// `PATH` is unset. Empty `:`-delimited entries search `.` in `proc.which`,
-/// matching Python `shutil.which` (`Lib/shutil.py`: `path.split(os.pathsep)`
-/// and `os.path.join("", cmd)`); a completely empty `PATH=""` also searches
-/// `.` via `proc.which` here so `resolve` keeps POSIX `execvp` parity.
+/// `PATH` is unset. `proc.which` skips an empty `:`-delimited entry, as in
+/// `:/bin` or `/usr/bin:`, and finds nothing along an empty `PATH=""`, where
+/// `execvp` and Python `shutil.which` read such an entry as the working
+/// directory. A relative entry that is not empty, such as `.`, is searched
+/// from the working directory.
 pub fn resolvePath(arena: Allocator, name: []const u8, env: Map) ?[]const u8 {
     const path = env.get("PATH") orelse default_path;
     return proc.which(arena, name, path) catch null;
@@ -309,7 +321,7 @@ fn runExe(c: *Ctx, exe: []const u8, argv: []const []const u8, envp: proc.Envp, i
         opts.timeout_ms = @intCast(@min(left, std.math.maxInt(u32)));
         opts.grace_ms = 0;
         opts.cancel = &l.terminated;
-        opts.pgid_out = &l.child_pgid;
+        opts.pgid_out = &child_pgid;
     }
     const r = proc.run(c.arena, exe, argv, envp, opts) catch |err| switch (err) {
         error.TimedOut => return error.Deadline,
@@ -2124,12 +2136,30 @@ fn safeComponent(c: *Ctx, s: []const u8) []const u8 {
     return c.arena.dupe(u8, hex[0..16]) catch "0000000000000000";
 }
 
+/// True for an existing directory of this user's with no permission bit for
+/// group or others, when the path is absolute and not a symbolic link.
+fn ownedPrivateDir(path: []const u8) bool {
+    if (!text.safeAbsolute(path)) return false;
+    const fd = fsx.openDir(fsx.cwd, path, false) catch return false;
+    defer sys.close(fd);
+    const st = fsx.fstat(fd) catch return false;
+    return st.uid == sys.getuid() and st.mode & 0o077 == 0;
+}
+
+/// Where the decision of a job step is kept. The guard never removes the
+/// file or its lock, so a directory that goes away with the job or the
+/// user's session comes first: a private TMPDIR, then a private
+/// XDG_RUNTIME_DIR, then TMPDIR as it is, then /tmp. With --strict it is
+/// the private restore workspace or none.
 pub fn cacheDirectory(c: *Ctx, env: Map) ?[]const u8 {
     if (c.strict) {
         var why: []const u8 = "";
         return restoreWorkBase(c, env, &why) catch null;
     }
     const tmp = env.get("TMPDIR") orelse empty;
+    if (ownedPrivateDir(tmp)) return tmp;
+    const runtime = env.get("XDG_RUNTIME_DIR") orelse empty;
+    if (ownedPrivateDir(runtime)) return runtime;
     if (tmp.len > 0 and text.safeAbsolute(tmp) and isDir(tmp)) return tmp;
     if (isDir("/tmp")) return "/tmp";
     return null;
@@ -2671,9 +2701,16 @@ pub fn dryRunDecide(c: *Ctx, env: Map) Stop!DryRunDecision {
     };
 }
 
-/// Evaluate a dry-run decision under one deadline without touching the cache.
-pub fn limitedDryRun(c: *Ctx, env: Map, timeout_s: f64) error{Os}!DryRunDecision {
-    var limit: Limit = .{ .deadline_ms = nowMs() + @as(i64, @intFromFloat(@min(timeout_s * 1000.0, 9.2e15))) };
+/// The `nowMs` reading `timeout_s` seconds after `start_ms`: the deadline of
+/// a run that started at `start_ms`.
+pub fn deadlineAfter(start_ms: i64, timeout_s: f64) i64 {
+    return start_ms +| @as(i64, @intFromFloat(@min(timeout_s * 1000.0, 9.2e15)));
+}
+
+/// Evaluate a dry-run decision under the deadline `deadline_ms`, a `nowMs`
+/// reading, without touching the cache.
+pub fn limitedDryRun(c: *Ctx, env: Map, deadline_ms: i64) error{Os}!DryRunDecision {
+    var limit: Limit = .{ .deadline_ms = deadline_ms };
     c.limit = &limit;
     installLimit(&limit);
     defer {
@@ -2688,10 +2725,11 @@ pub fn limitedDryRun(c: *Ctx, env: Map, timeout_s: f64) error{Os}!DryRunDecision
     };
 }
 
-/// The decision under one deadline. A timeout or SIGTERM is not cached.
-pub fn limitedDecide(c: *Ctx, env: Map, shell: bool, timeout_s: f64) error{Os}!Outcome {
+/// The decision under the deadline `deadline_ms`, a `nowMs` reading. A
+/// timeout or SIGTERM is not cached.
+pub fn limitedDecide(c: *Ctx, env: Map, shell: bool, deadline_ms: i64) error{Os}!Outcome {
     last_cached = false;
-    var limit: Limit = .{ .deadline_ms = nowMs() + @as(i64, @intFromFloat(@min(timeout_s * 1000.0, 9.2e15))) };
+    var limit: Limit = .{ .deadline_ms = deadline_ms };
     c.limit = &limit;
     installLimit(&limit);
     defer {

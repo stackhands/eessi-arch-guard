@@ -426,3 +426,35 @@ test "the cache directory is TMPDIR when it exists and /tmp otherwise" {
     _ = linux.rmdir((try sys.z(&zb, base)).ptr);
     try std.testing.expectEqualStrings("/tmp", guard.cacheDirectory(&c, env).?);
 }
+
+test "a private XDG_RUNTIME_DIR holds the cache unless TMPDIR is private" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var c: guard.Ctx = .{ .arena = a, .env = .empty, .strict = false, .self_exe = "" };
+
+    const runtime = try scratch(a, "runtimedir");
+    defer fsx.deleteTree(a, fsx.cwd, runtime) catch {};
+    const tmp = try scratch(a, "sharedtmp");
+    defer fsx.deleteTree(a, fsx.cwd, tmp) catch {};
+    var zb: [sys.path_max:0]u8 = undefined;
+
+    var env: envmap.Map = .empty;
+    try env.put(a, "XDG_RUNTIME_DIR", runtime);
+    try env.put(a, "TMPDIR", "/no/such/eessi-arch-guard-dir");
+    try std.testing.expectEqualStrings(runtime, guard.cacheDirectory(&c, env).?);
+
+    // A private TMPDIR goes with the job, so it comes first.
+    try env.put(a, "TMPDIR", tmp);
+    try std.testing.expectEqualStrings(tmp, guard.cacheDirectory(&c, env).?);
+
+    // A TMPDIR others can enter gives way to the private runtime directory.
+    _ = linux.fchmodat(fsx.cwd, (try sys.z(&zb, tmp)).ptr, 0o755);
+    try std.testing.expectEqualStrings(runtime, guard.cacheDirectory(&c, env).?);
+
+    // A runtime directory that is not private, or not absolute, is not used.
+    _ = linux.fchmodat(fsx.cwd, (try sys.z(&zb, runtime)).ptr, 0o750);
+    try std.testing.expectEqualStrings(tmp, guard.cacheDirectory(&c, env).?);
+    try env.put(a, "XDG_RUNTIME_DIR", "relative/dir");
+    try std.testing.expectEqualStrings(tmp, guard.cacheDirectory(&c, env).?);
+}

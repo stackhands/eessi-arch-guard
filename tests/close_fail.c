@@ -8,7 +8,8 @@
    tracee: there is no PTRACE_O_TRACECLONE, so only the program's first
    thread is traced, not the threads or children it starts, and a close
    made by another thread is missed. The guard closes the lock from its
-   only thread. A SIGTERM sent to close_fail is passed on to the program.
+   first thread; its watchdog thread, which is not traced, only sleeps. A
+   SIGTERM sent to close_fail is passed on to the program.
    The exit status is the program's, or 128 plus the signal that killed
    it. The Zig guard is static, so the tracer has to be its parent. Exit
    125 means the trace could not be set up.

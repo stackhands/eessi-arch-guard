@@ -162,6 +162,33 @@ class CacheTests(CacheCase):
         self.assertFalse(os.path.exists(path), "an untrusted lock must not lead to a cache write")
         self.assertEqual(os.stat(lock).st_mode & 0o777, 0o666)
 
+    def test_a_private_runtime_directory_comes_before_a_shared_one(self):
+        # The files are never removed, so a directory that ends with the job
+        # or the session is used first: a private TMPDIR, then a private
+        # XDG_RUNTIME_DIR, then TMPDIR as it is.
+        runtime = os.path.join(self.site.root, "runtime")
+        os.mkdir(runtime, 0o700)
+        shared = os.path.join(self.site.root, "shared")
+        os.mkdir(shared)
+        os.chmod(shared, 0o755)
+        env = dict(self.env)
+        env["XDG_RUNTIME_DIR"] = runtime
+        self.assertEqual(os.path.dirname(self.cache_path(env=env)), self.site.root)
+        env["TMPDIR"] = shared
+        self.assertEqual(os.path.dirname(self.cache_path(env=env)), runtime)
+        env["TMPDIR"] = os.path.join(self.site.root, "no-such-directory")
+        self.assertEqual(os.path.dirname(self.cache_path(env=env)), runtime)
+        self.run_guard(env=env)
+        self.assertTrue(os.path.exists(self.cache_path(env=env)))
+        os.chmod(runtime, 0o750)
+        env["TMPDIR"] = shared
+        self.assertEqual(os.path.dirname(self.cache_path(env=env)), shared)
+        os.chmod(runtime, 0o700)
+        link = os.path.join(self.site.root, "runtime-link")
+        os.symlink(runtime, link)
+        env["XDG_RUNTIME_DIR"] = link
+        self.assertEqual(os.path.dirname(self.cache_path(env=env)), shared)
+
     def test_the_cache_directory_falls_back_to_tmp(self):
         env = dict(self.env)
         env["TMPDIR"] = os.path.join(self.site.root, "no-such-directory")
