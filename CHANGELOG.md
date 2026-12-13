@@ -2,6 +2,26 @@
 
 <!-- towncrier release notes start -->
 
+## [0.6.0] - 2026-12-13
+
+### Bugfixes
+
+- A `syslog` value in the root-owned configuration file wins over `EESSI_ARCH_GUARD_SYSLOG`, so a job can no longer redirect or silence the decision events its site configured. `--syslog` still replaces both, and the variable still names the destination when the configuration file names none.
+- A system call of the guard's own that does not return, such as a stat on a stalled CernVM-FS or network mount, no longer holds the task past the time limit. A watchdog thread keeps the deadline of `--timeout` from the start of the program; 5 seconds after it, unless the result is already being written, it kills the command the decision runs, prints `eessi-arch-guard: skipped, TimeoutError: the time limit passed in a call that did not return`, and ends the process with status 0, or 78 with `--strict`. `--check-submit`, `--check-mount`, `--check-revision` and `--restore` run without it.
+- The decision cache of a job step and its lock, which the guard never removes, go to a private `XDG_RUNTIME_DIR` (a directory of the job's user, not a symbolic link, with no group or other permission bits) when `TMPDIR` is not private, before `TMPDIR` as it is and `/tmp`, so that they end with the user's session instead of staying on the node. The install how-to has an epilog line that removes `/tmp/.eessi-arch-guard.$SLURM_JOB_UID.*.$SLURM_JOB_ID.*` at the end of a job.
+- The time limit of `--timeout` and of `timeout` in the configuration file counts from the start of the guard and covers the chained prolog as well as the decision. A `chain` program still running at the limit is stopped with `SIGTERM`, then `SIGKILL`, and the guard prints `eessi-arch-guard: skipped, TimeoutExpired: the chained prolog exceeded the time limit` and exits 0, or 78 with `--strict`, where it waited for the chained prolog without a limit. A chained prolog that exits with a status other than 0 still gives the guard that status.
+
+### Docs
+
+- The install how-to says that `TaskProlog` must name the ELF binary and never the console script of the Python package, and why: the launcher exits 127 or 126 when it cannot run a binary, the interpreter in front of it reads the `PYTHON*` variables of the job, and without a bundled binary it runs the first `eessi-arch-guard` on the job's `PATH`.
+- The reference and the configuration how-to say that `--dry-run` stops before the reload, so `decision: reloaded` does not answer whether each loaded module exists for the target of the node; `--check-submit` does. The revision how-to lists the status 2 of `--check-revision` without `--stat`.
+
+### Misc
+
+- Pin zig-common to v0.19.0, from v0.14.1. `--check-submit` skips an empty `PATH` entry, as in `/usr/bin:` or `::`, when it looks up `eb-stack`, where it searched the working directory for it; a relative entry that is not empty, such as `.`, is still searched. The library also honours a recovery file or journal only when the caller could have left it, and a copy drops the set-id bits its owner or group did not have; the guard calls neither.
+- The `release` workflow refuses a tag whose commit is not on `main`, runs its publish job in the `release` environment, builds without the Zig cache, and installs jsonschema, setuptools and auditwheel from a hash lock. `changelog.yml` calls the shared workflow at a pinned commit. `RELEASING.md` says what the ancestry check does not cover and which repository settings do.
+
+
 ## [0.5.1] - 2026-12-12
 
 ### Bugfixes

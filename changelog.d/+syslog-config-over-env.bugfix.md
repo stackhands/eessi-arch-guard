@@ -1,1 +1,0 @@
-A `syslog` value in the root-owned configuration file wins over `EESSI_ARCH_GUARD_SYSLOG`, so a job can no longer redirect or silence the decision events its site configured. `--syslog` still replaces both, and the variable still names the destination when the configuration file names none.
