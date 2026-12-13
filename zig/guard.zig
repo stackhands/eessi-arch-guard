@@ -237,10 +237,11 @@ pub const Ran = struct {
 pub const default_path = "/bin:/usr/bin";
 
 /// Look up `name` along `env`'s `PATH`, defaulting to `default_path` when
-/// `PATH` is unset. Empty `:`-delimited entries search `.` in `proc.which`,
-/// matching Python `shutil.which` (`Lib/shutil.py`: `path.split(os.pathsep)`
-/// and `os.path.join("", cmd)`); a completely empty `PATH=""` also searches
-/// `.` via `proc.which` here so `resolve` keeps POSIX `execvp` parity.
+/// `PATH` is unset. `proc.which` skips an empty `:`-delimited entry, as in
+/// `:/bin` or `/usr/bin:`, and finds nothing along an empty `PATH=""`, where
+/// `execvp` and Python `shutil.which` read such an entry as the working
+/// directory. A relative entry that is not empty, such as `.`, is searched
+/// from the working directory.
 pub fn resolvePath(arena: Allocator, name: []const u8, env: Map) ?[]const u8 {
     const path = env.get("PATH") orelse default_path;
     return proc.which(arena, name, path) catch null;

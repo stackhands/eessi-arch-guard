@@ -22,7 +22,7 @@ eessi-arch-guard --check-submit --target TARGET [--eb-stack PATH] [--json]
 | target | =--target TARGET= | In place of =--partition= and =--constraint=, which it excludes: an EESSI CPU target such as =x86_64/amd/zen4=, a safe relative subdirectory. No site configuration is read, so any user can check a target before submitting to it. |
 | target prefix | =EESSI_PREFIX= and =EESSI_OS_TYPE= | The module inventory is =EESSI_PREFIX/software/EESSI_OS_TYPE/TARGET/modules/all=. |
 | user and project trees | =EESSI_VERSION=, =EESSI_USER_INSTALL=, =EESSI_PROJECT_INSTALL=, =HOME= | Modules installed with EESSI-extend count too: =PREFIX/versions/EESSI_VERSION/software/EESSI_OS_TYPE/TARGET/modules/all= for each of the two prefixes that is set, and for =HOME/eessi=, EESSI-extend's default, when neither =EESSI_USER_INSTALL= nor =EESSI_PROJECT_INSTALL= is in the environment. A module you built only on another node type is absent for this target. Without =EESSI_VERSION= only the EESSI tree is read. |
-| planner | =--eb-stack PATH=, then config =eb_stack=, then =eb-stack= on =PATH= | Must be executable. |
+| planner | =--eb-stack PATH=, then config =eb_stack=, then =eb-stack= on =PATH= | Must be executable. An empty =PATH= entry, as in =/usr/bin:=, is skipped, not read as the working directory. |
 
 Module files below =modules/all= are inventory entries.
 A =.lua= suffix is removed.
