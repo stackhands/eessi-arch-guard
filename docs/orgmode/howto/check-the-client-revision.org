@@ -19,25 +19,24 @@ This reads text. It does not remount, and it does not change a repository.
 
 ** Steps
 
-1. Save the client's status and read the number:
+1. Read the live revision directly from a mounted CernVM-FS repository via Linux =fgetxattr(2)= (=user.revision=), with zero subprocesses:
+
+   #+begin_src bash
+   eessi-arch-guard --check-revision --repo /cvmfs/software.eessi.io
+   eessi-arch-guard --check-revision --repo /cvmfs/software.eessi.io --min 1200
+   #+end_src
+
+   With no =--min=, the command prints =revision N= and exits 0. With =--min M=, it exits 0 when =N >= M= and exits 1 (=behind=) otherwise.
+
+2. Or read a saved =cvmfs_config stat= file (useful offline or on systems without live CernVM-FS mounted):
 
    #+begin_src bash
    cvmfs_config stat software.eessi.io > /tmp/cvmfs-stat.txt
-   eessi-arch-guard --check-revision --stat /tmp/cvmfs-stat.txt
-   #+end_src
-
-   With no =--min=, the command prints =revision N= and exits 0, whatever N is.
-   Without =--stat= it prints =eessi-arch-guard: --check-revision needs --stat FILE= and exits 2.
-   That is the whole of the default. Nothing is compared.
-
-2. Gate a job on a revision you just published:
-
-   #+begin_src bash
    eessi-arch-guard --check-revision --stat /tmp/cvmfs-stat.txt --min 1200
    #+end_src
 
-   Exit 0 when the client is at 1200 or newer. Exit 1 when it is older, and the line says =behind=.
-   Refresh the client, then read the status again. The command does not refresh it.
+   Without =--repo= or =--stat= it prints an error and exits 2.
+   Refresh the client, then check again. The command does not refresh it.
 
 ** If it fails
 

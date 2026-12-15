@@ -312,10 +312,11 @@ class CheckSubmitTests(unittest.TestCase):
                 "LOADEDMODULES": "EESSI/2025.06:R/4.4.2",
                 "EESSI_TEST_EB_STACK_LOG": str(root / "eb-stack.log"),
             }
+            harness.require_sudo()
             conf = harness.PROGRAM.with_name("eessi-arch-guard.conf")
             conf.write_text("submit_target.partition.cpu = %s\n" % ZEN4, encoding="utf-8")
-            subprocess.check_call(["sudo", "chown", "root:root", str(conf)])
-            subprocess.check_call(["sudo", "chmod", "644", str(conf)])
+            harness.sudo_check_call(["chown", "root:root", str(conf)])
+            harness.sudo_check_call(["chmod", "644", str(conf)])
             try:
                 proc = subprocess.run(
                     [
@@ -344,7 +345,7 @@ class CheckSubmitTests(unittest.TestCase):
                 self.assertIn("module tree", payload["message"])
                 self.assertIn("module tree", proc.stderr)
             finally:
-                subprocess.check_call(["sudo", "rm", "-f", str(conf)])
+                harness.sudo_check_call(["rm", "-f", str(conf)])
 
 
 
@@ -499,13 +500,14 @@ class CheckSubmitTests(unittest.TestCase):
             (modules / "R").mkdir(parents=True)
             (modules / "R" / "4.4.2.lua").write_text("-- module\n", encoding="utf-8")
             fake = _fake_eb_stack(root)
+            harness.require_sudo()
             conf = harness.PROGRAM.with_name("eessi-arch-guard.conf")
             conf.write_text(
                 "submit_target.partition.cpu = %s\n" % ZEN4,
                 encoding="utf-8",
             )
-            subprocess.check_call(["sudo", "chown", "root:root", str(conf)])
-            subprocess.check_call(["sudo", "chmod", "644", str(conf)])
+            harness.sudo_check_call(["chown", "root:root", str(conf)])
+            harness.sudo_check_call(["chmod", "644", str(conf)])
             try:
                 env = {
                     "PATH": "/usr/bin:/bin",
@@ -553,7 +555,7 @@ class CheckSubmitTests(unittest.TestCase):
                     schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
                     jsonschema.Draft202012Validator(schema).validate(payload)
             finally:
-                subprocess.check_call(["sudo", "rm", "-f", str(conf)])
+                harness.sudo_check_call(["rm", "-f", str(conf)])
 
     def test_check_submit_warns_on_dangling_config_symlink(self) -> None:
         conf = harness.PROGRAM.with_name("eessi-arch-guard.conf")
@@ -620,13 +622,14 @@ with open({str(env_log)!r}, "w", encoding="utf-8") as handle:
                 encoding="utf-8",
             )
             fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+            harness.require_sudo()
             conf = harness.PROGRAM.with_name("eessi-arch-guard.conf")
             conf.write_text(
                 "submit_target.partition.cpu = %s\n" % ZEN4,
                 encoding="utf-8",
             )
-            subprocess.check_call(["sudo", "chown", "root:root", str(conf)])
-            subprocess.check_call(["sudo", "chmod", "644", str(conf)])
+            harness.sudo_check_call(["chown", "root:root", str(conf)])
+            harness.sudo_check_call(["chmod", "644", str(conf)])
             try:
                 env = {
                     "PATH": "/usr/bin:/bin",
@@ -665,7 +668,7 @@ with open({str(env_log)!r}, "w", encoding="utf-8") as handle:
                 self.assertEqual(len(recorded["installed"]), 1)
                 self.assertFalse(Path(recorded["easystack_dir"]).exists())
             finally:
-                subprocess.check_call(["sudo", "rm", "-f", str(conf)])
+                harness.sudo_check_call(["rm", "-f", str(conf)])
 
 
     def test_cli_counts_a_module_from_the_users_eessi_extend_tree(self) -> None:
@@ -676,10 +679,11 @@ with open({str(env_log)!r}, "w", encoding="utf-8") as handle:
             self._install(root / "home" / "eessi", ZEN4, "Mine/1.0")
             self._install(root / "home" / "eessi", ZEN2, "OnlyZen2/1.0")
             fake = _fake_eb_stack(root)
+            harness.require_sudo()
             conf = harness.PROGRAM.with_name("eessi-arch-guard.conf")
             conf.write_text("submit_target.partition.cpu = %s\n" % ZEN4, encoding="utf-8")
-            subprocess.check_call(["sudo", "chown", "root:root", str(conf)])
-            subprocess.check_call(["sudo", "chmod", "644", str(conf)])
+            harness.sudo_check_call(["chown", "root:root", str(conf)])
+            harness.sudo_check_call(["chmod", "644", str(conf)])
             try:
                 env = {
                     "PATH": "/usr/bin:/bin",
@@ -711,9 +715,10 @@ with open({str(env_log)!r}, "w", encoding="utf-8") as handle:
                 self.assertEqual(proc.returncode, 1, proc.stderr)
                 self.assertEqual(json.loads(proc.stdout)["missing"], ["OnlyZen2/1.0"])
             finally:
-                subprocess.check_call(["sudo", "rm", "-f", str(conf)])
+                harness.sudo_check_call(["rm", "-f", str(conf)])
 
     def test_cli_unmapped_partition_and_constraint_report_nearest_hint(self) -> None:
+        harness.require_sudo()
         conf = harness.PROGRAM.with_name("eessi-arch-guard.conf")
         conf.write_text(
             "submit_target.partition.cpu_zen2 = x86_64/amd/zen2\n"
@@ -722,8 +727,8 @@ with open({str(env_log)!r}, "w", encoding="utf-8") as handle:
             "submit_target.constraint.zen4 = x86_64/amd/zen4\n",
             encoding="utf-8",
         )
-        subprocess.check_call(["sudo", "chown", "root:root", str(conf)])
-        subprocess.check_call(["sudo", "chmod", "644", str(conf)])
+        harness.sudo_check_call(["chown", "root:root", str(conf)])
+        harness.sudo_check_call(["chmod", "644", str(conf)])
         try:
             env = {"PATH": "/usr/bin:/bin", "HOME": "/tmp", "LANG": "C", "LC_ALL": "C"}
             p_part = harness.run_guard(
@@ -756,9 +761,10 @@ with open({str(env_log)!r}, "w", encoding="utf-8") as handle:
             want_none = "site config has no submit_target.partition.gpu mapping"
             self.assertEqual(p_none.stderr, f"eessi-arch-guard: check-submit: {want_none}\n")
         finally:
-            subprocess.check_call(["sudo", "rm", "-f", str(conf)])
+            harness.sudo_check_call(["rm", "-f", str(conf)])
 
     def test_cli_blank_submit_target_mapping_is_treated_as_unmapped(self) -> None:
+        harness.require_sudo()
         conf = harness.PROGRAM.with_name("eessi-arch-guard.conf")
         conf.write_text(
             "submit_target.partition.cpu = \n"
@@ -766,8 +772,8 @@ with open({str(env_log)!r}, "w", encoding="utf-8") as handle:
             "submit_target.constraint.zen4 = \n",
             encoding="utf-8",
         )
-        subprocess.check_call(["sudo", "chown", "root:root", str(conf)])
-        subprocess.check_call(["sudo", "chmod", "644", str(conf)])
+        harness.sudo_check_call(["chown", "root:root", str(conf)])
+        harness.sudo_check_call(["chmod", "644", str(conf)])
         try:
             env = {"PATH": "/usr/bin:/bin", "HOME": "/tmp", "LANG": "C", "LC_ALL": "C"}
             p_part = harness.run_guard(
@@ -793,13 +799,14 @@ with open({str(env_log)!r}, "w", encoding="utf-8") as handle:
                 json.loads(p_con.stdout)["message"],
             )
         finally:
-            subprocess.check_call(["sudo", "rm", "-f", str(conf)])
+            harness.sudo_check_call(["rm", "-f", str(conf)])
 
     def test_cli_quotes_invalid_configured_target(self) -> None:
+        harness.require_sudo()
         conf = harness.PROGRAM.with_name("eessi-arch-guard.conf")
         conf.write_text("submit_target.partition.cpu = X86_64/amd/zen4\n", encoding="utf-8")
-        subprocess.check_call(["sudo", "chown", "root:root", str(conf)])
-        subprocess.check_call(["sudo", "chmod", "644", str(conf)])
+        harness.sudo_check_call(["chown", "root:root", str(conf)])
+        harness.sudo_check_call(["chmod", "644", str(conf)])
         try:
             proc = harness.run_guard(
                 {"PATH": "/usr/bin:/bin", "HOME": "/tmp", "LANG": "C", "LC_ALL": "C"},
@@ -812,7 +819,7 @@ with open({str(env_log)!r}, "w", encoding="utf-8") as handle:
             self.assertEqual(payload["message"], expected)
             self.assertEqual(payload["exit_semantic"], "invalid")
         finally:
-            subprocess.check_call(["sudo", "rm", "-f", str(conf)])
+            harness.sudo_check_call(["rm", "-f", str(conf)])
 
 
 class CheckSubmitEmptyTargetTests(unittest.TestCase):

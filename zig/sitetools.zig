@@ -64,26 +64,7 @@ pub fn norm(arena: Allocator, path: []const u8) Allocator.Error![]const u8 {
 /// mountinfo writes space, tab, newline and backslash as \ooo; an escape
 /// that is not three octal digits up to \377 stays as written.
 pub fn unescape(arena: Allocator, raw: []const u8) Allocator.Error![]const u8 {
-    if (std.mem.findScalar(u8, raw, '\\') == null) return raw;
-    var out: std.ArrayList(u8) = .empty;
-    var i: usize = 0;
-    while (i < raw.len) {
-        if (raw[i] == '\\' and i + 3 < raw.len) {
-            const d = raw[i + 1 .. i + 4];
-            const octal = d[0] >= '0' and d[0] <= '7' and d[1] >= '0' and d[1] <= '7' and d[2] >= '0' and d[2] <= '7';
-            if (octal) {
-                const v = (@as(u32, d[0] - '0') << 6) | (@as(u32, d[1] - '0') << 3) | @as(u32, d[2] - '0');
-                if (v <= 0o377) {
-                    try out.append(arena, @intCast(v));
-                    i += 4;
-                    continue;
-                }
-            }
-        }
-        try out.append(arena, raw[i]);
-        i += 1;
-    }
-    return out.items;
+    return common.mountinfo.unescape(arena, raw);
 }
 
 /// A mount: where it is, its file system type and its source, the two
@@ -354,11 +335,27 @@ fn runMountImpl(arena: Allocator, a: MountArgs, env: envmap.Map) Allocator.Error
     return r.status;
 }
 
-/// `--check-revision`: reads `cvmfs_config stat` output from `stat`, and
-/// with `min` fails when the revision is older. Status 2 is a usage or read
-/// error or no revision in the text.
+/// Read a CernVM-FS repository's catalog revision directly from its kernel
+/// virtual xattr (`user.revision`) via `fgetxattr(2)` without spawning
+/// `cvmfs_config`. Returns `null` when `repo_path` is not a live CVMFS mount
+/// exposing `user.revision`.
+pub fn liveRevision(arena: Allocator, repo_path: []const u8) ?u64 {
+    const t = (common.fsprofile.readCvmfsTelemetryPath(arena, repo_path) catch return null) orelse return null;
+    return t.revision;
+}
+
+/// `--check-revision`: reads `cvmfs_config stat` output from `stat`, or
+/// reads the live `user.revision` xattr from `repo` via `fgetxattr(2)` when
+/// `--stat` is omitted and `--repo` is provided; with `min` fails when the
+/// revision is older. Status 2 is a usage or read error or no revision.
 pub fn runRevision(arena: Allocator, stat: ?[]const u8, min: ?[]const u8) u8 {
-    return runRevisionImpl(arena, stat, min) catch {
+    return runRevisionWithRepo(arena, stat, null, min);
+}
+
+/// Like `runRevision`, with optional `--repo PATH` for live CVMFS xattr lookup
+/// when `--stat` is not given.
+pub fn runRevisionWithRepo(arena: Allocator, stat: ?[]const u8, repo: ?[]const u8, min: ?[]const u8) u8 {
+    return runRevisionImpl(arena, stat, repo, min) catch {
         say(2, arena, "eessi-arch-guard: out of memory\n", .{});
         return 2;
     };
@@ -379,7 +376,7 @@ fn parseMin(arena: Allocator, raw: []const u8) Allocator.Error!union(enum) { val
     return .{ .value = v };
 }
 
-fn runRevisionImpl(arena: Allocator, stat: ?[]const u8, min: ?[]const u8) Allocator.Error!u8 {
+fn runRevisionImpl(arena: Allocator, stat: ?[]const u8, repo: ?[]const u8, min: ?[]const u8) Allocator.Error!u8 {
     var minimum: ?u64 = null;
     if (min) |m| switch (try parseMin(arena, m)) {
         .value => |v| minimum = v,
@@ -388,16 +385,23 @@ fn runRevisionImpl(arena: Allocator, stat: ?[]const u8, min: ?[]const u8) Alloca
             return 2;
         },
     };
-    const path = stat orelse {
+    const found: ?u64 = if (stat) |path| blk: {
+        var why: ReadFailure = "";
+        const data = readRegular(arena, path, stat_read_max, &why) orelse {
+            say(2, arena, "eessi-arch-guard: cannot read {s}: {s}\n", .{ path, why });
+            return 2;
+        };
+        break :blk revisionOf(data);
+    } else if (repo) |repo_path| blk: {
+        break :blk liveRevision(arena, repo_path) orelse {
+            say(2, arena, "eessi-arch-guard: cannot read user.revision xattr from {s}\n", .{repo_path});
+            return 2;
+        };
+    } else {
         say(2, arena, "eessi-arch-guard: --check-revision needs --stat FILE\n", .{});
         return 2;
     };
-    var why: ReadFailure = "";
-    const data = readRegular(arena, path, stat_read_max, &why) orelse {
-        say(2, arena, "eessi-arch-guard: cannot read {s}: {s}\n", .{ path, why });
-        return 2;
-    };
-    const g = try gate(arena, revisionOf(data), minimum);
+    const g = try gate(arena, found, minimum);
     cli.put(if (g.status == 0) 1 else 2, g.text);
     return g.status;
 }
@@ -519,4 +523,17 @@ test "gate reports, compares and names a missing revision" {
     g = try gate(a, null, 50);
     try std.testing.expectEqual(@as(u8, 2), g.status);
     try std.testing.expect(std.mem.find(u8, g.text, "no revision") != null);
+}
+
+test "liveRevision reads user.revision xattr when supported" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const tmp = try fsx.mkdtemp(a, "/tmp", "eag-xattr-");
+    defer fsx.deleteTree(a, fsx.cwd, tmp) catch {};
+    const fd = try fsx.openDir(fsx.cwd, tmp, false);
+    defer sys.close(fd);
+    const rc = std.os.linux.fsetxattr(fd, "user.revision", "34648", 5, 0);
+    if (std.os.linux.errno(rc) != .SUCCESS) return; // tmpfs without user_xattr
+    try std.testing.expectEqual(@as(?u64, 34648), liveRevision(a, tmp));
 }

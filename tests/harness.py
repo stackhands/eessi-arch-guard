@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
@@ -309,3 +310,37 @@ def run_with_timeout(argv, env=None, timeout: float = 2.0, text: bool = True, cw
         timeout=timeout,
         check=False,
     )
+
+
+@functools.lru_cache(maxsize=1)
+def has_passwordless_sudo() -> bool:
+    """Return True when root actions can run non-interactively via sudo -n."""
+    if os.geteuid() == 0:
+        return True
+    if not shutil.which("sudo"):
+        return False
+    return (
+        subprocess.run(
+            ["sudo", "-n", "true"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        ).returncode
+        == 0
+    )
+
+
+def require_sudo() -> None:
+    """Skip the current test when non-interactive root privilege is unavailable."""
+    if not has_passwordless_sudo():
+        raise unittest.SkipTest("requires passwordless sudo")
+
+
+def sudo_check_call(argv: list[str]) -> None:
+    """Run a root command without ever prompting for a password."""
+    if os.geteuid() == 0:
+        subprocess.check_call(argv)
+        return
+    require_sudo()
+    subprocess.check_call(["sudo", "-n", *argv], stdin=subprocess.DEVNULL)

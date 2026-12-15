@@ -165,10 +165,11 @@ class JsonOutputTests(unittest.TestCase):
         self.restore_validator.validate(sample)
 
     def test_unreadable_config_reports_errno_permission_denied(self):
+        harness.require_sudo()
         conf = harness.PROGRAM.with_name("eessi-arch-guard.conf")
         conf.write_text("timeout = 10\n", encoding="utf-8")
-        subprocess.check_call(["sudo", "chown", "root:root", str(conf)])
-        subprocess.check_call(["sudo", "chmod", "0000", str(conf)])
+        harness.sudo_check_call(["chown", "root:root", str(conf)])
+        harness.sudo_check_call(["chmod", "0000", str(conf)])
         try:
             proc = harness.run_guard(
                 {"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
@@ -184,7 +185,7 @@ class JsonOutputTests(unittest.TestCase):
             self.assertEqual(doc["config"]["status"], "ignored")
             self.assertEqual(doc["config"]["warning"], expected)
         finally:
-            subprocess.check_call(["sudo", "rm", "-f", str(conf)])
+            harness.sudo_check_call(["rm", "-f", str(conf)])
 
 
 if __name__ == "__main__":

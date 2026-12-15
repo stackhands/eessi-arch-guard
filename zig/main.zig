@@ -1786,7 +1786,7 @@ fn realMain(arena: Allocator, argv0: []const u8, argv: []const []const u8, envp:
         .mountinfo = args.mountinfo,
         .require_input = args.require_input,
     }, env);
-    if (args.check_revision) return sitetools.runRevision(arena, args.stat, args.min);
+    if (args.check_revision) return sitetools.runRevisionWithRepo(arena, args.stat, args.repo, args.min);
 
     // The time limit counts from here: it covers the chained prolog and
     // the decision together.

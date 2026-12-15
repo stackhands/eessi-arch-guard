@@ -423,10 +423,11 @@ class SyslogTests(unittest.TestCase):
         )
         self.assertIsNone(json.loads(env_proc.stdout)["syslog"]["target"])
 
+        harness.require_sudo()
         conf = harness.PROGRAM.with_name("eessi-arch-guard.conf")
         conf.write_text("syslog_pen = bogus\n", encoding="utf-8")
-        subprocess.check_call(["sudo", "chown", "root:root", str(conf)])
-        subprocess.check_call(["sudo", "chmod", "644", str(conf)])
+        harness.sudo_check_call(["chown", "root:root", str(conf)])
+        harness.sudo_check_call(["chmod", "644", str(conf)])
         try:
             pen_proc = harness.run_guard(env, ["--dry-run", "--json"])
             self.assertEqual(pen_proc.returncode, 0, pen_proc.stderr)
@@ -436,7 +437,7 @@ class SyslogTests(unittest.TestCase):
             )
             self.assertEqual(json.loads(pen_proc.stdout)["syslog"]["pen"], "32473")
         finally:
-            subprocess.check_call(["sudo", "rm", "-f", str(conf)])
+            harness.sudo_check_call(["rm", "-f", str(conf)])
 
     def test_invalid_syslog_target_and_pen_emit_separate_ordered_warnings(self):
         env = self._cpu_env(ZEN2, "zen2", {"EESSI_ARCH_GUARD_SYSLOG_PEN": "not-int"})

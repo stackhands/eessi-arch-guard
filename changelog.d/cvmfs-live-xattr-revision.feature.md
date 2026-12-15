@@ -1,0 +1,1 @@
+Read live CernVM-FS repository revisions directly via Linux `fgetxattr(2)` (`user.revision`) with `eessi-arch-guard --check-revision --repo PATH [--min N]` without spawning `cvmfs_talk`, and deduplicate mountinfo unescaping via `zig-common`.

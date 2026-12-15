@@ -192,7 +192,7 @@ html_theme_options = {
                 {
                     "title": "eb-local",
                     "url": "https://stackhands.github.io/eb-local/",
-                    "summary": "Build on EESSI-extend inside a Slurm job's node-local disk, compile your own code with RPATH, list and uninstall per CPU target",
+                    "summary": "Build on EESSI-extend inside a Slurm job's node-local disk, compile with RPATH, list/uninstall per CPU target, and export/promote/import signed relocatable module closures",
                 },
                 {
                     "title": "eb-keep-logs",
@@ -202,7 +202,7 @@ html_theme_options = {
                 {
                     "title": "eb-pipeline",
                     "url": "https://stackhands.github.io/eb-pipeline/",
-                    "summary": "Drive a site's EasyBuild builds from one site file, through eb-stack, eb-staged-rebuild and eb-keep-logs",
+                    "summary": "Drive a site's EasyBuild builds and signed closure publication from one site file, through eb-stack, eb-local, eb-staged-rebuild and eb-keep-logs",
                 },
                 {
                     "title": "rfc9162",
@@ -212,12 +212,12 @@ html_theme_options = {
                 {
                     "title": "zig-common",
                     "url": "https://stackhands.github.io/zig-common/",
-                    "summary": "The shared Zig library under the Zig tools: system calls, checked files, child processes",
+                    "summary": "The shared Zig library under the Zig tools: system calls, checked files, ELF/relocation/swap primitives, and child processes",
                 },
                 {
                     "title": "easybuild-workflow-template",
                     "url": "https://stackhands.github.io/easybuild-workflow-template/",
-                    "summary": "Content-addressed Snakemake workflow template for reproducible EasyBuild user prefixes on EESSI",
+                    "summary": "Content-addressed Snakemake workflow template for reproducible EasyBuild user prefixes and closure exports on EESSI",
                 },
             ],
         },

@@ -787,11 +787,12 @@ class IntegrationTests(unittest.TestCase):
         with open(ok_path, "w", encoding="utf-8") as handle:
             handle.write("#!/bin/sh\necho 'export FROM_CHAIN=yes'\n")
         os.chmod(ok_path, 0o755)
+        harness.require_sudo()
         conf.write_bytes(
             ("chain = %s\n" % ok_path).encode("ascii") + b"# caf\xe9\ntimeout = 1\xff\n"
         )
-        subprocess.check_call(["sudo", "chown", "root:root", str(conf)])
-        subprocess.check_call(["sudo", "chmod", "644", str(conf)])
+        harness.sudo_check_call(["chown", "root:root", str(conf)])
+        harness.sudo_check_call(["chmod", "644", str(conf)])
         try:
             env = self._cpu_env(ZEN4, "zen2")
             proc = harness.run_guard(env)
@@ -801,7 +802,7 @@ class IntegrationTests(unittest.TestCase):
             self.assertIn("original bytes", proc.stderr)
             self.assertIn("timeout", proc.stderr)
         finally:
-            subprocess.check_call(["sudo", "rm", "-f", str(conf)])
+            harness.sudo_check_call(["rm", "-f", str(conf)])
 
     def test_untrusted_config_is_ignored(self):
         conf = harness.PROGRAM.with_name("eessi-arch-guard.conf")
@@ -1119,10 +1120,11 @@ class IntegrationTests(unittest.TestCase):
                     pass
 
     def test_chain_keeps_the_config_timeout(self):
+        harness.require_sudo()
         conf = harness.PROGRAM.with_name("eessi-arch-guard.conf")
         conf.write_text("timeout = 0.2\n", encoding="utf-8")
-        subprocess.check_call(["sudo", "chown", "root:root", str(conf)])
-        subprocess.check_call(["sudo", "chmod", "644", str(conf)])
+        harness.sudo_check_call(["chown", "root:root", str(conf)])
+        harness.sudo_check_call(["chmod", "644", str(conf)])
         ok_path = os.path.join(self.site.root, "chain-ok.sh")
         with open(ok_path, "w", encoding="utf-8") as handle:
             handle.write("#!/bin/sh\necho 'export FROM_CHAIN=yes'\n")
@@ -1138,7 +1140,7 @@ class IntegrationTests(unittest.TestCase):
             self.assertEqual(changes["FROM_CHAIN"], "yes")
             self.assertTrue(changes["EESSI_ARCH_GUARD_FAILED"].endswith("->timeout"))
         finally:
-            subprocess.check_call(["sudo", "rm", "-f", str(conf)])
+            harness.sudo_check_call(["rm", "-f", str(conf)])
             pid_path = Path(env["EESSI_TEST_HANG_PID"])
             if pid_path.is_file():
                 try:
@@ -1197,10 +1199,11 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(before, after)
 
     def test_config_timeout_bounds_the_decision(self):
+        harness.require_sudo()
         conf = harness.PROGRAM.with_name("eessi-arch-guard.conf")
         conf.write_text("timeout = 0.2\n", encoding="utf-8")
-        subprocess.check_call(["sudo", "chown", "root:root", str(conf)])
-        subprocess.check_call(["sudo", "chmod", "644", str(conf)])
+        harness.sudo_check_call(["chown", "root:root", str(conf)])
+        harness.sudo_check_call(["chmod", "644", str(conf)])
         env = self._hang_env()
         env["EESSI_TEST_GPU_HANG"] = "2"
         try:
@@ -1211,7 +1214,7 @@ class IntegrationTests(unittest.TestCase):
             self.assertLess(elapsed, _stop_limit(0.2))
             self.assertTrue(changes["EESSI_ARCH_GUARD_FAILED"].endswith("->timeout"))
         finally:
-            subprocess.check_call(["sudo", "rm", "-f", str(conf)])
+            harness.sudo_check_call(["rm", "-f", str(conf)])
             pid_path = Path(env["EESSI_TEST_HANG_PID"])
             if pid_path.is_file():
                 try:
@@ -1233,17 +1236,18 @@ class IntegrationTests(unittest.TestCase):
             changes, _printed = _assert_prolog(proc)
             self.assertEqual(changes["EESSI_SOFTWARE_SUBDIR"], ZEN2, (value, proc.stdout))
             self.assertEqual(proc.stderr, warning % "--timeout")
+        harness.require_sudo()
         conf = harness.PROGRAM.with_name("eessi-arch-guard.conf")
         conf.write_text("timeout = 9223372036\n", encoding="utf-8")
-        subprocess.check_call(["sudo", "chown", "root:root", str(conf)])
-        subprocess.check_call(["sudo", "chmod", "644", str(conf)])
+        harness.sudo_check_call(["chown", "root:root", str(conf)])
+        harness.sudo_check_call(["chmod", "644", str(conf)])
         try:
             proc = harness.run_guard(env)
             changes, _printed = _assert_prolog(proc)
             self.assertEqual(changes["EESSI_SOFTWARE_SUBDIR"], ZEN2, proc.stdout)
             self.assertEqual(proc.stderr, warning % "config timeout")
         finally:
-            subprocess.check_call(["sudo", "rm", "-f", str(conf)])
+            harness.sudo_check_call(["rm", "-f", str(conf)])
 
     def test_intel_a100_uses_the_directory_that_exists(self):
         # Do not bake in either Intel subdirectory. The first
@@ -2132,6 +2136,7 @@ class IntegrationTests(unittest.TestCase):
             handle.write("#!/bin/sh\ntouch '%s'\n" % chain_sentinel)
         os.chmod(chain_script, 0o755)
         conf.write_text(f"chain = {chain_script}\ntimeout = 15\n", encoding="utf-8")
+        chowned = False
         try:
             # Untrusted (not owned by root)
             env = self._cpu_env(ZEN2, "zen2")
@@ -2146,8 +2151,10 @@ class IntegrationTests(unittest.TestCase):
             self.assertEqual(bad_data["timeout"], 60.0)
 
             # Root-owned valid config
-            subprocess.check_call(["sudo", "chown", "root:root", str(conf)])
-            subprocess.check_call(["sudo", "chmod", "644", str(conf)])
+            harness.require_sudo()
+            harness.sudo_check_call(["chown", "root:root", str(conf)])
+            chowned = True
+            harness.sudo_check_call(["chmod", "644", str(conf)])
             ok_proc = harness.run_guard(env, ["--dry-run", "--json"])
             self.assertEqual(ok_proc.returncode, 0)
             self.assertEqual(ok_proc.stderr, "")
@@ -2159,7 +2166,10 @@ class IntegrationTests(unittest.TestCase):
             self.assertEqual(ok_data["timeout"], 15.0)
             self.assertFalse(os.path.exists(chain_sentinel))
         finally:
-            subprocess.check_call(["sudo", "rm", "-f", str(conf)])
+            if chowned:
+                harness.sudo_check_call(["rm", "-f", str(conf)])
+            else:
+                conf.unlink(missing_ok=True)
 
     def test_dry_run_reads_existing_cache_without_creating_lock(self):
         scratch = tempfile.mkdtemp(prefix="eag-dryrun-cache-")
