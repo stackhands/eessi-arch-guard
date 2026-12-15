@@ -113,7 +113,7 @@ jobs:
         run: |
           zig build -Drelease=true -Dtarget=${{ matrix.arch }}-linux-musl --prefix out
           install -D -m 755 out/bin/eessi-arch-guard src/eessi_arch_guard/bin/eessi-arch-guard
-      - uses: pypa/cibuildwheel@f9b966cfadf4109556cadc5bb39ddb72d0ce664e # v4.3.5
+      - uses: pypa/cibuildwheel@c00fd09edf27d24e38c7ca523f71e198115bee93 # v4.4.0
         with:
           output-dir: dist
       - name: check the tags and contents of every wheel
