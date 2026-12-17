@@ -840,7 +840,7 @@ pub fn configUntrusted(arena: Allocator, path: []const u8) ?[]const u8 {
 }
 
 fn exists(path: []const u8) bool {
-    _ = fsx.statAt(fsx.cwd, path, false) catch return false;
+    _ = fsx.statAtFlags(fsx.cwd, path, linux.AT.SYMLINK_NOFOLLOW | linux.AT.NO_AUTOMOUNT | linux.AT.STATX_DONT_SYNC, fsx.type_statx_mask) catch return false;
     return true;
 }
 
@@ -863,7 +863,7 @@ pub fn configDescriptorTrusted(uid: u32, mode: u32) bool {
 /// link and checked again there. `siteConfig` calls it once `configUntrusted`
 /// accepted the path.
 pub fn readConfigFile(arena: Allocator, path: []const u8) Config {
-    const f = fsx.openRegular(fsx.cwd, path, false) catch |err|
+    const f = fsx.openRegularNoAtime(fsx.cwd, path, false) catch |err|
         return .{ .path = path, .warning = configReadWarning(arena, path, err) };
     defer sys.close(f.fd);
     if (!configDescriptorTrusted(f.stat.uid, f.stat.mode))
@@ -1324,9 +1324,7 @@ test "submitWorkDir uses fsx.mkdtemp with the submit prefix" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
-    var cwd_buf: [sys.path_max]u8 = undefined;
-    const here = try fsx.realpath(fsx.cwd, ".", &cwd_buf);
-    const base = try std.fmt.allocPrint(arena, "{s}/.zig-cache/eag-submit-mkdtemp-{d}", .{ here, linux.getpid() });
+    const base = try @import("testscratch.zig").alloc(arena, "eag-submit-mkdtemp");
     var zb: [sys.path_max:0]u8 = undefined;
     _ = linux.mkdirat(fsx.cwd, (try sys.z(&zb, base)).ptr, 0o700);
     defer fsx.deleteTree(arena, fsx.cwd, base) catch {};
@@ -1411,6 +1409,7 @@ fn walkInventory(arena: Allocator, root_dir: sys.fd_t, found: *std.ArrayList([]c
     const max_walk_depth: usize = 32;
     var stack: std.ArrayList(WalkFrame) = .empty;
     stack.append(arena, .{ .prefix = "", .depth = 0 }) catch oom();
+    var dir_buf: [64 * 1024]u8 align(8) = undefined;
     while (stack.items.len > 0) {
         const frame = stack.pop().?;
         const dir = if (frame.prefix.len == 0)
@@ -1419,7 +1418,7 @@ fn walkInventory(arena: Allocator, root_dir: sys.fd_t, found: *std.ArrayList([]c
             fsx.openDir(root_dir, frame.prefix, false) catch continue;
         defer if (frame.prefix.len != 0) sys.close(dir);
 
-        var it = fsx.DirIter.init(arena, dir) catch continue;
+        var it = fsx.DirIter.initBorrowed(dir, &dir_buf);
         defer it.deinit(arena);
         while (it.next() catch null) |entry| {
             const kind = fsx.entryType(dir, entry) catch continue;
@@ -1436,7 +1435,7 @@ fn walkInventory(arena: Allocator, root_dir: sys.fd_t, found: *std.ArrayList([]c
             }
             if (kind != fsx.DT.REG and kind != fsx.DT.LNK) continue;
             if (kind == fsx.DT.LNK) {
-                const file = fsx.openRegular(dir, entry.name, true) catch continue;
+                const file = fsx.openRegularNoAtime(dir, entry.name, true) catch continue;
                 sys.close(file.fd);
             }
             const base = entry.name;
@@ -1497,7 +1496,7 @@ fn extendModuleRoots(arena: Allocator, env: envmap.Map, os_type: []const u8, tar
 }
 
 fn moduleTreeAvailable(root: []const u8) bool {
-    const st = fsx.statAt(fsx.cwd, root, true) catch return false;
+    const st = fsx.statAtFlags(fsx.cwd, root, linux.AT.STATX_DONT_SYNC, fsx.type_statx_mask) catch return false;
     return st.isDir();
 }
 
@@ -1730,9 +1729,9 @@ fn checkSubmit(arena: Allocator, args: Args, env: envmap.Map, settings: ?Setting
     const out_text = text.universalNewlines(arena, result.stdout) catch oom();
     const err_text = text.universalNewlines(arena, result.stderr) catch oom();
     var stdout_lines = text.splitLines(out_text);
+    const flagged = common.simd.Finder.init(" is flagged on ");
     while (stdout_lines.next()) |line| {
-        const marker = " is flagged on ";
-        const cut = std.mem.indexOf(u8, line, marker) orelse continue;
+        const cut = flagged.find(line) orelse continue;
         const file = line[0..cut];
         for (loaded) |module| {
             if (!std.mem.eql(u8, file, module.file)) continue;
@@ -2325,8 +2324,10 @@ pub const RemovedCwd = struct {
         var buf: [sys.path_max]u8 = undefined;
         const here = try fsx.realpath(fsx.cwd, ".", &buf);
         _ = try sys.z(&self.here_z, here);
+        var root_buf: [sys.path_max]u8 = undefined;
+        const scratch_root = try @import("testscratch.zig").root(&root_buf);
         var gone_buf: [sys.path_max]u8 = undefined;
-        const gone = try std.fmt.bufPrint(&gone_buf, "{s}/.zig-cache/eag-removed-cwd-{d}", .{ here, linux.getpid() });
+        const gone = try std.fmt.bufPrint(&gone_buf, "{s}/eag-removed-cwd-{d}", .{ scratch_root, linux.getpid() });
         var gone_z_buf: [sys.path_max:0]u8 = undefined;
         const gone_z = try sys.z(&gone_z_buf, gone);
         try std.testing.expectEqual(@as(usize, 0), linux.mkdirat(fsx.cwd, gone_z.ptr, 0o700));

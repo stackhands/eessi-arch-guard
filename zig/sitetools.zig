@@ -27,11 +27,12 @@ pub const ReadFailure = []const u8;
 /// read, so a hostile path cannot block the tool. `failure` receives the
 /// reason when the result is null.
 pub fn readRegular(arena: Allocator, path: []const u8, max: usize, failure: *ReadFailure) ?[]u8 {
-    const fd = sys.openat(fsx.cwd, path, .{ .NONBLOCK = true, .CLOEXEC = true }, 0) catch |err| {
+    const fd = fsx.openReadOnlyNoAtime(fsx.cwd, path, true) catch |err| {
         failure.* = sys.describe(err);
         return null;
     };
     defer sys.close(fd);
+    defer fsx.adviseDontNeed(fd);
     const st = fsx.fstat(fd) catch |err| {
         failure.* = sys.describe(err);
         return null;
