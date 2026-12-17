@@ -19,7 +19,7 @@ const fixtures = "tests/fixtures/cpuinfo/";
 
 fn readFixture(a: Allocator, name: []const u8) ![]const u8 {
     const path = try std.fmt.allocPrint(a, "{s}{s}", .{ fixtures, name });
-    const f = try fsx.openRegular(fsx.cwd, path, true);
+    const f = try fsx.openRegularNoAtime(fsx.cwd, path, true);
     defer sys.close(f.fd);
     return fsx.readAll(a, f.fd, 1 << 20);
 }
@@ -36,14 +36,14 @@ fn setOf(ids: []const usize) CpuSet {
 }
 
 fn contains(hay: []const u8, needle: []const u8) bool {
-    return std.mem.find(u8, hay, needle) != null;
+    return common.simd.Finder.init(needle).contains(hay);
 }
 
-/// A scratch directory under .zig-cache, removed by the caller.
+/// A scratch directory, removed by the caller. Honors `ZIG_TEST_TMPDIR`, then `TMPDIR`.
 fn scratch(a: Allocator, name: []const u8) ![]const u8 {
-    var cwd_buf: [sys.path_max]u8 = undefined;
-    const here = try fsx.realpath(fsx.cwd, ".", &cwd_buf);
-    const base = try std.fmt.allocPrint(a, "{s}/.zig-cache/eag-{s}-{d}", .{ here, name, linux.getpid() });
+    const tag = try std.fmt.allocPrint(a, "eag-{s}", .{name});
+    defer a.free(tag);
+    const base = try @import("testscratch.zig").alloc(a, tag);
     var zb: [sys.path_max:0]u8 = undefined;
     _ = linux.mkdirat(fsx.cwd, (try sys.z(&zb, base)).ptr, 0o700);
     return base;

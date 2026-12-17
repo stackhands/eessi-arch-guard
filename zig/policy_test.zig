@@ -233,9 +233,9 @@ test "config lines keep the original bytes of a value that is not UTF-8" {
 }
 
 fn scratch(a: Allocator, name: []const u8) ![]const u8 {
-    var cwd_buf: [sys.path_max]u8 = undefined;
-    const here = try fsx.realpath(fsx.cwd, ".", &cwd_buf);
-    const base = try std.fmt.allocPrint(a, "{s}/.zig-cache/eag-{s}-{d}", .{ here, name, linux.getpid() });
+    const tag = try std.fmt.allocPrint(a, "eag-{s}", .{name});
+    defer a.free(tag);
+    const base = try @import("testscratch.zig").alloc(a, tag);
     var zb: [sys.path_max:0]u8 = undefined;
     _ = linux.mkdirat(fsx.cwd, (try sys.z(&zb, base)).ptr, 0o700);
     return base;
