@@ -10,7 +10,31 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  build-zig:
+    # One x86_64 release binary and one Zig test run, shared by every Python leg.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.17.1
+          use-cache: true
+      - run: zig fmt --check build.zig build.zig.zon zig
+      - run: zig build test --summary all
+      - run: zig build -Drelease=true
+      - name: build.zig.zon's version and -Dcommit reach --version
+        run: bash tests/build_version.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: zig-release-x86_64
+          path: zig-out/bin/eessi-arch-guard
+          if-no-files-found: error
+
   test:
+    needs: build-zig
     # ubuntu-latest is 26.04, for which setup-python carries no 3.9 build.
     # 22.04 has bash 5.1, which adds a second line to the syntax error the
     # goldens of a cut script record; 24.04 has the bash 5.2 text.
@@ -30,11 +54,6 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Install Lua test interpreter
         run: sudo apt-get update && sudo apt-get install --yes lua5.4
-      # setup-zig checks the tarball's minisign signature against the Zig
-      # project's key.
-      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
-        with:
-          version: 0.17.1
       - name: lint
         run: |
           python -m pip install ruff jsonschema
@@ -42,11 +61,11 @@ jobs:
       - name: no site names in the tree
         run: |
           ! git grep -nIiE 'snellius|surf\.nl|/gpfs/|/projects/0|rg\.terra|scratch-shared|scratch-node' -- . ':!.github/workflows/ci.yml'
-      - run: zig fmt --check build.zig build.zig.zon zig
-      - run: zig build test --summary all
-      - run: zig build -Drelease=true
-      - name: build.zig.zon's version and -Dcommit reach --version
-        run: bash tests/build_version.sh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: zig-release-x86_64
+          path: zig-out/bin
+      - run: chmod +x zig-out/bin/eessi-arch-guard
       - uses: ./.github/actions/allow-userns
       - name: build the _launch extension in place
         run: python -m pip install setuptools && python setup.py build_ext --inplace
@@ -71,6 +90,7 @@ jobs:
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: 0.17.1
+          use-cache: true
       - run: python -m pip install jsonschema
       - run: zig build test --summary all
       - run: zig build -Drelease=true
@@ -109,6 +129,7 @@ jobs:
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: 0.17.1
+          use-cache: true
       - name: stage the static binary into the package
         run: |
           zig build -Drelease=true -Dtarget=${{ matrix.arch }}-linux-musl --prefix out
@@ -131,11 +152,11 @@ jobs:
           path: dist/
 
   wheel-install:
+    needs: [wheels, build-zig]
     # The x86_64 wheels from the wheels job, installed on each CPython they
     # serve: the console script and module run the bundled binary, importing
     # _launch keeps the GIL off on a free-threaded build, and calls from many
     # threads agree.
-    needs: wheels
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     strategy:
@@ -158,10 +179,11 @@ jobs:
         id: python
         with:
           python-version: ${{ matrix.python-version }}
-      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          version: 0.17.1
-      - run: zig build -Drelease=true
+          name: zig-release-x86_64
+          path: zig-out/bin
+      - run: chmod +x zig-out/bin/eessi-arch-guard
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: wheels-x86_64
@@ -187,6 +209,7 @@ jobs:
           TOOL_BIN="$GITHUB_WORKSPACE/zig-out/bin/eessi-arch-guard" "$PYTHON" -m unittest -v test_launch test_free_threading test_package
 
   real-eb-stack:
+    needs: build-zig
     # The tests that read EB_STACK_BIN skip without it, and no other job sets
     # it. This one gives them the released eb-stack.
     name: check-submit against eb-stack 0.10.0
@@ -209,14 +232,16 @@ jobs:
           echo "EB_STACK_BIN=$PWD/eb_stack-x86_64-unknown-linux-musl/eb-stack" >> "$GITHUB_ENV"
       - name: The binary is the release
         run: '"$EB_STACK_BIN" --version | grep -Fx "eb-stack 0.10.0"'
-      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          version: 0.17.1
-      - run: zig build -Drelease=true
+          name: zig-release-x86_64
+          path: zig-out/bin
+      - run: chmod +x zig-out/bin/eessi-arch-guard
       - name: The guard
         run: TOOL_BIN="$PWD/zig-out/bin/eessi-arch-guard" python -m unittest discover -s tests -p 'test_real_eb_stack.py' -v
 
   docs:
+    needs: build-zig
     # The scripts behind the documented output; docs.yml builds the site.
     runs-on: ubuntu-22.04
     timeout-minutes: 30
@@ -227,10 +252,11 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          version: 0.17.1
-      - run: zig build -Drelease=true
+          name: zig-release-x86_64
+          path: zig-out/bin
+      - run: chmod +x zig-out/bin/eessi-arch-guard
       - uses: ./.github/actions/allow-userns
       - name: run documentation examples
         run: |

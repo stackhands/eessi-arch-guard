@@ -378,12 +378,12 @@ pub const AccelProbe = struct {
 };
 
 fn isFile(path: []const u8) bool {
-    const st = fsx.statAt(fsx.cwd, path, true) catch return false;
+    const st = fsx.statAtFlags(fsx.cwd, path, linux.AT.STATX_DONT_SYNC, fsx.type_statx_mask) catch return false;
     return st.isReg();
 }
 
 fn isDir(path: []const u8) bool {
-    const st = fsx.statAt(fsx.cwd, path, true) catch return false;
+    const st = fsx.statAtFlags(fsx.cwd, path, linux.AT.STATX_DONT_SYNC, fsx.type_statx_mask) catch return false;
     return st.isDir();
 }
 
@@ -652,11 +652,10 @@ pub fn parseCpuSpec(spec: []const u8) ?CpuSet {
 }
 
 fn readFile(arena: Allocator, path: []const u8, max: usize) ?[]u8 {
-    const fd = sys.openat(fsx.cwd, path, .{ .NONBLOCK = true }, 0) catch return null;
-    defer sys.close(fd);
-    const st = fsx.fstat(fd) catch return null;
-    if (!st.isReg()) return null;
-    return fsx.readAll(arena, fd, max) catch null;
+    const opened = fsx.openRegularNoAtime(fsx.cwd, path, true) catch return null;
+    defer sys.close(opened.fd);
+    defer fsx.adviseDontNeed(opened.fd);
+    return fsx.readAll(arena, opened.fd, max) catch null;
 }
 
 fn hasCgroupController(controllers: []const u8, wanted: []const u8) bool {
@@ -801,10 +800,11 @@ fn joinMount(arena: Allocator, point: []const u8, rel: []const u8) ?[]const u8 {
 
 fn parseCgroupMounts(arena: Allocator, mount_text: []const u8) ?[]const CgroupMount {
     var mounts: std.ArrayList(CgroupMount) = .empty;
+    const sep = common.simd.Finder.init(" - ");
     var it = std.mem.splitScalar(u8, mount_text, '\n');
     while (it.next()) |raw_line| {
         const line = std.mem.trimEnd(u8, raw_line, "\r");
-        const cut = std.mem.indexOf(u8, line, " - ") orelse continue;
+        const cut = sep.find(line) orelse continue;
         const head = line[0..cut];
         const tail = line[cut + 3 ..];
         var head_it = std.mem.tokenizeScalar(u8, head, ' ');
@@ -2339,9 +2339,7 @@ test "lockExclusive honors deadline, cancel, EINTR and committing" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
     const gpa = std.testing.allocator;
-    var cwd_buf: [sys.path_max]u8 = undefined;
-    const here = try fsx.realpath(fsx.cwd, ".", &cwd_buf);
-    const base = try std.fmt.allocPrint(gpa, "{s}/.zig-cache/eag-lock-test-{d}", .{ here, linux.getpid() });
+    const base = try @import("testscratch.zig").alloc(gpa, "eag-lock-test");
     defer gpa.free(base);
     makeDirs(base);
     defer fsx.deleteTree(gpa, fsx.cwd, base) catch {};
@@ -2774,9 +2772,7 @@ test "mkdtemp delegates to fsx.mkdtempReport with the guard prefix" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
     const a = arena_state.allocator();
-    var cwd_buf: [sys.path_max]u8 = undefined;
-    const here = try fsx.realpath(fsx.cwd, ".", &cwd_buf);
-    const base = try std.fmt.allocPrint(a, "{s}/.zig-cache/eag-mkdtemp-{d}", .{ here, linux.getpid() });
+    const base = try @import("testscratch.zig").alloc(a, "eag-mkdtemp");
     var zb: [sys.path_max:0]u8 = undefined;
     _ = linux.mkdirat(fsx.cwd, (try sys.z(&zb, base)).ptr, 0o700);
     defer fsx.deleteTree(a, fsx.cwd, base) catch {};
@@ -2870,13 +2866,7 @@ test "readCpuFlags rejects a FIFO with buffered cpuinfo" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
     const a = arena_state.allocator();
-    var cwd_buf: [sys.path_max]u8 = undefined;
-    const here = try fsx.realpath(fsx.cwd, ".", &cwd_buf);
-    const base = try std.fmt.allocPrint(
-        a,
-        "{s}/.zig-cache/eag-flags-fifo-{d}",
-        .{ here, linux.getpid() },
-    );
+    const base = try @import("testscratch.zig").alloc(a, "eag-flags-fifo");
     var zb: [sys.path_max:0]u8 = undefined;
     _ = linux.mkdirat(fsx.cwd, (try sys.z(&zb, base)).ptr, 0o700);
     defer fsx.deleteTree(a, fsx.cwd, base) catch {};
@@ -2919,9 +2909,7 @@ test "prepareCpuinfo writes scoped cpuinfo under TMPDIR" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
     const a = arena_state.allocator();
-    var cwd_buf: [sys.path_max]u8 = undefined;
-    const here = try fsx.realpath(fsx.cwd, ".", &cwd_buf);
-    const base = try std.fmt.allocPrint(a, "{s}/.zig-cache/eag-cpuinfo-{d}", .{ here, linux.getpid() });
+    const base = try @import("testscratch.zig").alloc(a, "eag-cpuinfo");
     var zb: [sys.path_max:0]u8 = undefined;
     _ = linux.mkdirat(fsx.cwd, (try sys.z(&zb, base)).ptr, 0o700);
     defer fsx.deleteTree(a, fsx.cwd, base) catch {};
@@ -2973,9 +2961,7 @@ test "tempCpuFile writes a private file once and a short write is not an error" 
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
     const a = arena_state.allocator();
-    var cwd_buf: [sys.path_max]u8 = undefined;
-    const here = try fsx.realpath(fsx.cwd, ".", &cwd_buf);
-    const base = try std.fmt.allocPrint(a, "{s}/.zig-cache/eag-tempcpu-{d}", .{ here, linux.getpid() });
+    const base = try @import("testscratch.zig").alloc(a, "eag-tempcpu");
     var zb: [sys.path_max:0]u8 = undefined;
     _ = linux.mkdirat(fsx.cwd, (try sys.z(&zb, base)).ptr, 0o700);
     defer fsx.deleteTree(a, fsx.cwd, base) catch {};
@@ -3129,9 +3115,7 @@ test "cgroupCpusFrom narrows wider sched affinity on cgroup v2 layouts" {
     defer arena_state.deinit();
     const a = arena_state.allocator();
 
-    var cwd_buf: [sys.path_max]u8 = undefined;
-    const here = try fsx.realpath(fsx.cwd, ".", &cwd_buf);
-    const base = try std.fmt.allocPrint(a, "{s}/.zig-cache/eag-cgroupv2-{d}", .{ here, linux.getpid() });
+    const base = try @import("testscratch.zig").alloc(a, "eag-cgroupv2");
     var zb: [sys.path_max:0]u8 = undefined;
     _ = linux.mkdirat(fsx.cwd, (try sys.z(&zb, base)).ptr, 0o700);
     defer fsx.deleteTree(a, fsx.cwd, base) catch {};
@@ -3231,9 +3215,9 @@ fn expectCpus(set: ?CpuSet, ids: []const usize) !void {
 }
 
 fn cgroupFixture(arena: Allocator, name: []const u8) ![]const u8 {
-    var cwd_buf: [sys.path_max]u8 = undefined;
-    const here = try fsx.realpath(fsx.cwd, ".", &cwd_buf);
-    const base = try std.fmt.allocPrint(arena, "{s}/.zig-cache/eag-cgv1-{s}-{d}", .{ here, name, linux.getpid() });
+    const tag = try std.fmt.allocPrint(arena, "eag-cgv1-{s}", .{name});
+    defer arena.free(tag);
+    const base = try @import("testscratch.zig").alloc(arena, tag);
     var zb: [sys.path_max:0]u8 = undefined;
     _ = linux.mkdirat(fsx.cwd, (try sys.z(&zb, base)).ptr, 0o700);
     return base;
