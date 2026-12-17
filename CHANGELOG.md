@@ -2,6 +2,13 @@
 
 <!-- towncrier release notes start -->
 
+## [0.7.1] - 2026-12-17
+
+### Bugfixes
+
+- Rename the internal unit-test scratch directory helper to `zig/scratch_test.zig` so `tests/test_docs_surface.py` treats `ZIG_TEST_TMPDIR` as test-only rather than part of the public runtime environment surface.
+
+
 ## [0.7.0] - 2026-12-16
 
 ### Features
