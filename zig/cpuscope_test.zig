@@ -43,7 +43,7 @@ fn contains(hay: []const u8, needle: []const u8) bool {
 fn scratch(a: Allocator, name: []const u8) ![]const u8 {
     const tag = try std.fmt.allocPrint(a, "eag-{s}", .{name});
     defer a.free(tag);
-    const base = try @import("testscratch.zig").alloc(a, tag);
+    const base = try @import("scratch_test.zig").alloc(a, tag);
     var zb: [sys.path_max:0]u8 = undefined;
     _ = linux.mkdirat(fsx.cwd, (try sys.z(&zb, base)).ptr, 0o700);
     return base;

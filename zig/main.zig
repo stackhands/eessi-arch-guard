@@ -1324,7 +1324,7 @@ test "submitWorkDir uses fsx.mkdtemp with the submit prefix" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
-    const base = try @import("testscratch.zig").alloc(arena, "eag-submit-mkdtemp");
+    const base = try @import("scratch_test.zig").alloc(arena, "eag-submit-mkdtemp");
     var zb: [sys.path_max:0]u8 = undefined;
     _ = linux.mkdirat(fsx.cwd, (try sys.z(&zb, base)).ptr, 0o700);
     defer fsx.deleteTree(arena, fsx.cwd, base) catch {};
@@ -2325,7 +2325,7 @@ pub const RemovedCwd = struct {
         const here = try fsx.realpath(fsx.cwd, ".", &buf);
         _ = try sys.z(&self.here_z, here);
         var root_buf: [sys.path_max]u8 = undefined;
-        const scratch_root = try @import("testscratch.zig").root(&root_buf);
+        const scratch_root = try @import("scratch_test.zig").root(&root_buf);
         var gone_buf: [sys.path_max]u8 = undefined;
         const gone = try std.fmt.bufPrint(&gone_buf, "{s}/eag-removed-cwd-{d}", .{ scratch_root, linux.getpid() });
         var gone_z_buf: [sys.path_max:0]u8 = undefined;
