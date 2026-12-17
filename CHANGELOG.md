@@ -2,6 +2,17 @@
 
 <!-- towncrier release notes start -->
 
+## [0.7.0] - 2026-12-16
+
+### Features
+
+- Read live CernVM-FS repository revisions directly via Linux `fgetxattr(2)` (`user.revision`) with `eessi-arch-guard --check-revision --repo PATH [--min N]` without spawning `cvmfs_talk`, and deduplicate mountinfo unescaping via `zig-common`.
+
+### Misc
+
+- Reuse one 64 KiB directory buffer, cached `statx` masks, and `O_NOATIME` reads on module-tree walks, and build the x86_64 release binary once per CI run.
+
+
 ## [0.6.0] - 2026-12-13
 
 ### Bugfixes
