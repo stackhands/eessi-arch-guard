@@ -2339,7 +2339,7 @@ test "lockExclusive honors deadline, cancel, EINTR and committing" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
     const gpa = std.testing.allocator;
-    const base = try @import("testscratch.zig").alloc(gpa, "eag-lock-test");
+    const base = try @import("scratch_test.zig").alloc(gpa, "eag-lock-test");
     defer gpa.free(base);
     makeDirs(base);
     defer fsx.deleteTree(gpa, fsx.cwd, base) catch {};
@@ -2772,7 +2772,7 @@ test "mkdtemp delegates to fsx.mkdtempReport with the guard prefix" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
     const a = arena_state.allocator();
-    const base = try @import("testscratch.zig").alloc(a, "eag-mkdtemp");
+    const base = try @import("scratch_test.zig").alloc(a, "eag-mkdtemp");
     var zb: [sys.path_max:0]u8 = undefined;
     _ = linux.mkdirat(fsx.cwd, (try sys.z(&zb, base)).ptr, 0o700);
     defer fsx.deleteTree(a, fsx.cwd, base) catch {};
@@ -2866,7 +2866,7 @@ test "readCpuFlags rejects a FIFO with buffered cpuinfo" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
     const a = arena_state.allocator();
-    const base = try @import("testscratch.zig").alloc(a, "eag-flags-fifo");
+    const base = try @import("scratch_test.zig").alloc(a, "eag-flags-fifo");
     var zb: [sys.path_max:0]u8 = undefined;
     _ = linux.mkdirat(fsx.cwd, (try sys.z(&zb, base)).ptr, 0o700);
     defer fsx.deleteTree(a, fsx.cwd, base) catch {};
@@ -2909,7 +2909,7 @@ test "prepareCpuinfo writes scoped cpuinfo under TMPDIR" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
     const a = arena_state.allocator();
-    const base = try @import("testscratch.zig").alloc(a, "eag-cpuinfo");
+    const base = try @import("scratch_test.zig").alloc(a, "eag-cpuinfo");
     var zb: [sys.path_max:0]u8 = undefined;
     _ = linux.mkdirat(fsx.cwd, (try sys.z(&zb, base)).ptr, 0o700);
     defer fsx.deleteTree(a, fsx.cwd, base) catch {};
@@ -2961,7 +2961,7 @@ test "tempCpuFile writes a private file once and a short write is not an error" 
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
     const a = arena_state.allocator();
-    const base = try @import("testscratch.zig").alloc(a, "eag-tempcpu");
+    const base = try @import("scratch_test.zig").alloc(a, "eag-tempcpu");
     var zb: [sys.path_max:0]u8 = undefined;
     _ = linux.mkdirat(fsx.cwd, (try sys.z(&zb, base)).ptr, 0o700);
     defer fsx.deleteTree(a, fsx.cwd, base) catch {};
@@ -3115,7 +3115,7 @@ test "cgroupCpusFrom narrows wider sched affinity on cgroup v2 layouts" {
     defer arena_state.deinit();
     const a = arena_state.allocator();
 
-    const base = try @import("testscratch.zig").alloc(a, "eag-cgroupv2");
+    const base = try @import("scratch_test.zig").alloc(a, "eag-cgroupv2");
     var zb: [sys.path_max:0]u8 = undefined;
     _ = linux.mkdirat(fsx.cwd, (try sys.z(&zb, base)).ptr, 0o700);
     defer fsx.deleteTree(a, fsx.cwd, base) catch {};
@@ -3217,7 +3217,7 @@ fn expectCpus(set: ?CpuSet, ids: []const usize) !void {
 fn cgroupFixture(arena: Allocator, name: []const u8) ![]const u8 {
     const tag = try std.fmt.allocPrint(arena, "eag-cgv1-{s}", .{name});
     defer arena.free(tag);
-    const base = try @import("testscratch.zig").alloc(arena, tag);
+    const base = try @import("scratch_test.zig").alloc(arena, tag);
     var zb: [sys.path_max:0]u8 = undefined;
     _ = linux.mkdirat(fsx.cwd, (try sys.z(&zb, base)).ptr, 0o700);
     return base;
