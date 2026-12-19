@@ -50,5 +50,7 @@ pub fn build(b: *std.Build) void {
     suite.addArtifactArg(exe);
     suite.setCwd(b.path("."));
     suite.expectExitCode(0);
+    // The cache hashes the binary, not the Python files the suite reads.
+    suite.has_side_effects = true;
     b.step("suite", "Run the Python test suite against the binary").dependOn(&suite.step);
 }

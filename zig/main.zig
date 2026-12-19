@@ -158,7 +158,7 @@ fn emergencyWriteJson(kind: []const u8) void {
     if (!appendJsonBytes(&buf, &pos, emergency_was)) return;
     const p3 = std.mem.print(buf[pos..], "\"}}\n", .{}) catch return;
     pos += p3.len;
-    cli.put(1, buf[0..pos]);
+    writeOnce(1, buf[0..pos]);
 }
 
 fn rawEnvWas(envp: proc.Envp) []const u8 {
@@ -195,6 +195,10 @@ var emergency_chain: []const u8 = "";
 /// thread reads the slice only after the main thread has finished writing
 /// it.
 var emergency_chain_ready: std.atomic.Value(bool) = .init(false);
+/// check-revision and check-mount exit 1 on a crash. check-submit and
+/// restore exit 2. None of them is a prolog skip.
+var emergency_gate: bool = false;
+var emergency_gate_status: u8 = 1;
 
 // ---- the watchdog --------------------------------------------------------
 //
@@ -268,35 +272,65 @@ fn sleepUntil(deadline: *const std.atomic.Value(i64)) void {
 fn watchdogMain() void {
     watchdog_tid.store(linux.gettid(), .seq_cst);
     sleepUntil(&watchdog_deadline_ms);
-    if (!takeOutput(owner_watchdog)) return;
     guard.killChild();
-    // The skip line goes where `emergencyWrite` sends it. A pipe there that
-    // takes no byte may be what the main thread is blocked on, and the line
-    // is then left out, so that this exit is not held by the same pipe.
-    const line_fd: sys.fd_t = if (emergency_shell and !emergency_json) 2 else 1;
-    if (writableNow(line_fd)) {
-        if (emergency_json) {
-            emergencyWriteJson(watchdog_class);
-        } else {
-            if (emergency_chain_ready.load(.seq_cst)) {
-                const chained = emergency_chain;
-                if (chained.len > 0) {
-                    cli.put(1, chained);
-                    if (chained[chained.len - 1] != '\n') cli.put(1, "\n");
+    // A stuck write on the main thread must not outlive the deadline, even
+    // after that thread has taken the output. The skip line is one
+    // non-blocking write: a pipe with a single free byte must not stall
+    // exit_group.
+    if (takeOutput(owner_watchdog)) {
+        const line_fd: sys.fd_t = if (emergency_shell and !emergency_json) 2 else 1;
+        if (writableNow(line_fd)) {
+            if (emergency_json) {
+                emergencyWriteJson(watchdog_class);
+            } else {
+                if (!emergency_shell and emergency_chain_ready.load(.seq_cst)) {
+                    const chained = emergency_chain;
+                    if (chained.len > 0) {
+                        writeOnce(1, chained);
+                        if (chained[chained.len - 1] != '\n') writeOnce(1, "\n");
+                    }
                 }
+                writeWatchdogLine(line_fd);
             }
-            emergencyWrite(watchdog_class, watchdog_text);
         }
     }
     linux.exit_group(if (emergency_strict) strict_failure_exit else 0);
 }
 
-/// Whether a short write to `fd` returns at once: false only for a
-/// descriptor, such as a full pipe, that poll reports as not ready.
+/// One `write(2)` with `O_NONBLOCK` set for the call and restored after it.
+/// `EAGAIN` drops the bytes. The flags live on the open file description, so
+/// the window is only this write; the process then calls `exit_group`.
+fn writeOnce(fd: sys.fd_t, bytes: []const u8) void {
+    if (bytes.len == 0) return;
+    const got = linux.fcntl(fd, linux.F.GETFL, 0);
+    if (linux.errno(got) != .SUCCESS) return;
+    const old: u32 = @truncate(got);
+    const nonblock: u32 = @bitCast(linux.O{ .NONBLOCK = true });
+    if (linux.errno(linux.fcntl(fd, linux.F.SETFL, @as(usize, old | nonblock))) != .SUCCESS) return;
+    _ = linux.write(fd, bytes.ptr, bytes.len);
+    _ = linux.fcntl(fd, linux.F.SETFL, @as(usize, old));
+}
+
+fn writeWatchdogLine(fd: sys.fd_t) void {
+    var buf: [2048]u8 = undefined;
+    const line = formatEmergencyLine(&buf, watchdog_class, watchdog_text);
+    if (emergency_shell) {
+        writeOnce(fd, line);
+        writeOnce(fd, "\n");
+    } else if (emergency_announce) {
+        writeOnce(fd, "print ");
+        writeOnce(fd, line);
+        writeOnce(fd, "\n");
+    }
+}
+
+/// Whether `poll` reports `POLLOUT`. An error or a short readiness is not
+/// readiness: the watchdog must not start a write that can block.
 fn writableNow(fd: sys.fd_t) bool {
     var fds = [_]linux.pollfd{.{ .fd = fd, .events = linux.POLL.OUT, .revents = 0 }};
     const rc = linux.poll(&fds, 1, 0);
-    return linux.errno(rc) != .SUCCESS or rc != 0;
+    if (linux.errno(rc) != .SUCCESS or rc == 0) return false;
+    return (fds[0].revents & @as(i16, linux.POLL.OUT)) != 0;
 }
 
 /// Start the watchdog thread, to end the run `watchdog_grace_ms` after
@@ -325,6 +359,7 @@ fn setWatchdogDeadline(deadline_ms: i64) void {
 /// started, write the chained output, then the skip line, and exit 0 (or
 /// the strict status).
 fn emergencyExit(kind: []const u8, detail: []const u8) noreturn {
+    if (emergency_gate) linux.exit_group(emergency_gate_status);
     ownOutput();
     guard.stopChild();
     if (emergency_json) {
@@ -823,7 +858,8 @@ fn lstatRaw(path: []const u8, x: *linux.Statx) linux.E {
     var zb: [sys.path_max:0]u8 = undefined;
     const z = sys.z(&zb, path) catch return .NAMETOOLONG;
     const mask: linux.STATX = .{ .TYPE = true, .MODE = true, .UID = true };
-    return linux.errno(linux.statx(linux.AT.FDCWD, z.ptr, linux.AT.SYMLINK_NOFOLLOW, mask, x));
+    const flags = linux.AT.SYMLINK_NOFOLLOW | linux.AT.NO_AUTOMOUNT | linux.AT.STATX_DONT_SYNC;
+    return linux.errno(linux.statx(linux.AT.FDCWD, z.ptr, flags, mask, x));
 }
 
 /// _config_untrusted: the reason a config path is not trusted, or null.
@@ -831,6 +867,8 @@ pub fn configUntrusted(arena: Allocator, path: []const u8) ?[]const u8 {
     var x: linux.Statx = undefined;
     const e = lstatRaw(path, &x);
     if (e != .SUCCESS) return arena.print("{s} ({s})", .{ path, osErrorText(arena, e, path) }) catch path;
+    if (!x.mask.TYPE or !x.mask.MODE or !x.mask.UID)
+        return arena.print("{s} (incomplete stat)", .{path}) catch path;
     const fmt_bits = @as(u32, x.mode) & fsx.S.IFMT;
     if (fmt_bits == fsx.S.IFLNK) return arena.print("{s} is a symlink and is ignored", .{path}) catch path;
     if (fmt_bits != fsx.S.IFREG) return arena.print("{s} is not a regular file and is ignored", .{path}) catch path;
@@ -1496,7 +1534,7 @@ fn extendModuleRoots(arena: Allocator, env: envmap.Map, os_type: []const u8, tar
 }
 
 fn moduleTreeAvailable(root: []const u8) bool {
-    const st = fsx.statAtFlags(fsx.cwd, root, linux.AT.STATX_DONT_SYNC, fsx.type_statx_mask) catch return false;
+    const st = fsx.statAtFlags(fsx.cwd, root, 0, fsx.type_statx_mask) catch return false;
     return st.isDir();
 }
 
@@ -1761,6 +1799,14 @@ fn checkSubmit(arena: Allocator, args: Args, env: envmap.Map, settings: ?Setting
 
 fn realMain(arena: Allocator, argv0: []const u8, argv: []const []const u8, envp: proc.Envp) u8 {
     const args = parseArgs(arena, argv) catch emergencyExit("MemoryError", "out of memory");
+    emergency_strict = args.strict;
+    if (args.check_revision or args.check_mount) {
+        emergency_gate = true;
+        emergency_gate_status = 1;
+    } else if (args.check_submit or args.restore) {
+        emergency_gate = true;
+        emergency_gate_status = 2;
+    }
     if (args.help) {
         cli.put(1, help_text);
         return 0;

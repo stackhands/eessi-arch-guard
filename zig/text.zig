@@ -179,6 +179,15 @@ pub fn neverCache(name: []const u8) bool {
     return neverTouch(name) or std.mem.startsWith(u8, name, "LD_");
 }
 
+/// Names a reload must not publish. `LD_LIBRARY_PATH` stays, because dropping
+/// it leaves the previous target's libraries in place. Every other `LD_*`
+/// name, plus `SLURM_*`, `BASH_FUNC_*` and the never-emit set, is dropped
+/// from the helper map, the decision and the cache.
+pub fn reloadDenied(name: []const u8) bool {
+    if (neverTouch(name)) return true;
+    return std.mem.startsWith(u8, name, "LD_") and !std.mem.eql(u8, name, "LD_LIBRARY_PATH");
+}
+
 // ---- characters -------------------------------------------------------
 
 /// Format `parts` as a single bounded line into caller-owned `out` without

@@ -178,15 +178,30 @@ fn onTerm(_: linux.SIG) callconv(.c) void {
     common.proc.killGroup(child_pgid.load(.seq_cst), .KILL);
 }
 
+fn blockTerm(old: *linux.sigset_t) void {
+    var set = linux.sigemptyset();
+    linux.sigaddset(&set, .TERM);
+    _ = linux.sigprocmask(linux.SIG.BLOCK, &set, old);
+}
+
 fn installLimit(l: *Limit) void {
+    var old: linux.sigset_t = undefined;
+    blockTerm(&old);
+    defer _ = linux.sigprocmask(linux.SIG.SETMASK, &old, null);
     active_limit = l;
-    var act: linux.Sigaction = .{ .handler = .{ .handler = onTerm }, .mask = linux.sigemptyset(), .flags = 0 };
-    _ = linux.sigaction(.TERM, &act, &l.previous);
+    var act: linux.Sigaction = .{ .handler = .{ .handler = onTerm }, .mask = linux.sigfillset(), .flags = 0 };
+    const rc = linux.sigaction(.TERM, &act, &l.previous);
+    if (linux.errno(rc) != .SUCCESS) active_limit = null;
 }
 
 fn removeLimit(l: *Limit) void {
-    _ = linux.sigaction(.TERM, &l.previous, null);
-    active_limit = null;
+    var old: linux.sigset_t = undefined;
+    blockTerm(&old);
+    defer _ = linux.sigprocmask(linux.SIG.SETMASK, &old, null);
+    if (active_limit == l) {
+        _ = linux.sigaction(.TERM, &l.previous, null);
+        active_limit = null;
+    }
 }
 
 /// The monotonic clock in milliseconds, as Python's time.monotonic() counts.
@@ -323,18 +338,25 @@ fn runExe(c: *Ctx, exe: []const u8, argv: []const []const u8, envp: proc.Envp, i
         opts.cancel = &l.terminated;
         opts.pgid_out = &child_pgid;
     }
-    const r = proc.run(c.arena, exe, argv, envp, opts) catch |err| switch (err) {
-        error.TimedOut => return error.Deadline,
-        error.Canceled => return error.Terminated,
-        else => {
-            absent.* = err == error.NotFound or err == error.NotDir;
-            why.* = pytext.osError(c.arena, err, argv[0]) catch main_mod.oom();
-            return error.CannotRun;
-        },
+    const r = proc.run(c.arena, exe, argv, envp, opts) catch |err| {
+        if (limited) child_pgid.store(0, .seq_cst);
+        switch (err) {
+            error.TimedOut => return error.Deadline,
+            error.Canceled => return error.Terminated,
+            else => {
+                absent.* = err == error.NotFound or err == error.NotDir;
+                why.* = pytext.osError(c.arena, err, argv[0]) catch main_mod.oom();
+                return error.CannotRun;
+            },
+        }
     };
     if (limited) {
+        child_pgid.store(0, .seq_cst);
         const l = c.limit.?;
-        if (l.terminated.load(.seq_cst) and !l.committing.load(.seq_cst)) return error.Terminated;
+        if (!l.committing.load(.seq_cst)) {
+            if (l.terminated.load(.seq_cst)) return error.Terminated;
+            if (l.remainingMs() <= 0) return error.Deadline;
+        }
     }
     return .{ .code = r.term.code(), .stdout = r.stdout, .stderr = r.stderr };
 }
@@ -387,6 +409,24 @@ fn isDir(path: []const u8) bool {
     return st.isDir();
 }
 
+/// A directory this user owns that no other user can write to, or a
+/// sticky directory owned by root or this user. A shared writable parent
+/// without the sticky bit lets another user rename a new workspace out
+/// from under the restore.
+fn stickyOrPrivateDir(path: []const u8) bool {
+    if (!text.safeAbsolute(path)) return false;
+    const st = fsx.statAtFlags(
+        fsx.cwd,
+        path,
+        linux.AT.SYMLINK_NOFOLLOW | linux.AT.NO_AUTOMOUNT | linux.AT.STATX_DONT_SYNC,
+        fsx.default_statx_mask,
+    ) catch return false;
+    if (!st.isDir()) return false;
+    const uid = sys.getuid();
+    if (st.uid == uid and st.mode & 0o022 == 0) return true;
+    return (st.uid == 0 or st.uid == uid) and (st.mode & 0o1000 != 0);
+}
+
 fn charCount(s: []const u8) usize {
     var n: usize = 0;
     var i: usize = 0;
@@ -412,10 +452,11 @@ fn parseCpuLine(arena: Allocator, stdout: []const u8) Allocator.Error!?[]const [
 /// read_cpu_flags: the flags every `flags:` line of a cpuinfo file shares.
 pub fn readCpuFlags(arena: Allocator, path: []const u8) []const []const u8 {
     if (path.len == 0) return &.{};
-    const fd = sys.openat(fsx.cwd, path, .{ .NONBLOCK = true }, 0) catch return &.{};
+    const fd = sys.openat(fsx.cwd, path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true, .NOFOLLOW = true }, 0) catch return &.{};
     defer sys.close(fd);
     const st = fsx.fstat(fd) catch return &.{};
-    if (!st.isReg()) return &.{};
+    if (!st.isReg() or st.nlink != 1 or st.mode & 0o002 != 0) return &.{};
+    if (st.uid != sys.getuid() and st.uid != 0) return &.{};
     var data: std.ArrayList(u8) = .empty;
     var buf: [64 * 1024]u8 = undefined;
     while (data.items.len < cpuinfo_read_max) {
@@ -1372,11 +1413,13 @@ pub fn probeCpu(c: *Ctx, env: Map) Stop!CpuProbe {
     for (cands.items) |cand| if (!text.safeRelSubdir(cand))
         return .{ .status = .@"error", .candidates = cands.items, .err = "cpupath returned an unsafe candidate" };
     const flags = readCpuFlags(c.arena, prepared.path);
+    if (c.limit) |l| try l.check();
     var compatible: std.ArrayList([]const u8) = .empty;
     for (cands.items) |cand| if (candidateSupportsCpu(cand, flags)) compatible.append(c.arena, cand) catch main_mod.oom();
     const chosen = installed(c, prefix, os_type, compatible.items);
     const raw = installed(c, prefix, os_type, cands.items);
     const override = if (chosen.len > 0 and !std.mem.eql(u8, chosen, raw)) chosen else "";
+    if (c.limit) |l| try l.check();
     if (chosen.len > 0) return .{ .status = .ok, .target = chosen, .candidates = compatible.items, .override = override };
     return .{ .status = .none, .candidates = compatible.items };
 }
@@ -1412,6 +1455,7 @@ pub fn probeAccel(c: *Ctx, env: Map) Stop!AccelProbe {
     if (out.len == 0) return .{ .status = .none };
     if (std.mem.findAny(u8, out, "\n\r") != null or !text.accelSubdir(out))
         return .{ .status = .@"error", .err = "accelpath output is not an accelerator subdirectory" };
+    if (c.limit) |l| try l.check();
     return .{ .status = .ok, .subdir = out };
 }
 
@@ -1463,14 +1507,17 @@ pub fn restoreWorkBase(c: *Ctx, env: Map, why: *[]const u8) WorkError![]const u8
         why.* = "strict mode needs an existing private job or state workspace";
         return error.Unavailable;
     }
-    if (text.safeAbsolute(temporary) and isDir(temporary)) return temporary;
-    return c.temp_dir.get(c.arena, env) catch |err| switch (err) {
+    if (stickyOrPrivateDir(temporary)) return temporary;
+    const got = c.temp_dir.get(c.arena, env) catch |err| switch (err) {
         error.OutOfMemory => main_mod.oom(),
         error.NoTempDir => {
             why.* = c.temp_dir.message;
             return error.Unavailable;
         },
     };
+    if (stickyOrPrivateDir(got)) return got;
+    why.* = "no sticky or private temporary directory";
+    return error.Unavailable;
 }
 
 /// tempfile.mkdtemp(prefix="eessi-arch-guard-", dir=base): a new 0700
@@ -1571,6 +1618,7 @@ fn callRestore(c: *Ctx, env: Map, eessi: []const u8, modules: []const []const u8
     var m: Map = .empty;
     for (restored.object) |mem| {
         const k = json.decodeWire(a, mem.key) catch return notRun(no_env);
+        if (text.reloadDenied(k)) continue;
         if (mem.value != .string) return notRun(no_env);
         const v = json.decodeWire(a, mem.value.string) catch return notRun(no_env);
         m.put(a, k, v) catch main_mod.oom();
@@ -1980,6 +2028,13 @@ fn invalidGuardEnvironment(c: *Ctx, env: Map) ?[]const u8 {
     return null;
 }
 
+fn dropReloadDenied(arena: Allocator, changes: *Changes) void {
+    var drop: std.ArrayList([]const u8) = .empty;
+    var it = changes.iterator();
+    while (it.next()) |kv| if (text.reloadDenied(kv.key_ptr.*)) drop.append(arena, kv.key_ptr.*) catch main_mod.oom();
+    for (drop.items) |key| _ = changes.orderedRemove(key);
+}
+
 /// decide: compare the loaded targets with this node's and, when they
 /// differ, reload the modules through the restore helper and return the
 /// delta. `shell` selects the --shell output, whose values may span lines.
@@ -2059,6 +2114,7 @@ pub fn decide(c: *Ctx, env: Map, shell: bool) Stop!Outcome {
 
     var d = (envmap.delta(c.arena, env, result.env.?, shell) catch null) orelse
         return failed(c, was_label, "unsafe-environment", "eessi-arch-guard: reload produced a value this output mode cannot carry; environment left as it was", null);
+    dropReloadDenied(c.arena, &d);
     d.put(c.arena, "EESSI_ARCH_GUARD_RELOADED", fmt(c, "{s}->{s}", .{ side(was_label), side(now_label) })) catch main_mod.oom();
     if (env.get("EESSI_ARCH_GUARD_FAILED") != null and !d.contains("EESSI_ARCH_GUARD_FAILED"))
         d.put(c.arena, "EESSI_ARCH_GUARD_FAILED", null) catch main_mod.oom();
@@ -2160,8 +2216,8 @@ pub fn cacheDirectory(c: *Ctx, env: Map) ?[]const u8 {
     if (ownedPrivateDir(tmp)) return tmp;
     const runtime = env.get("XDG_RUNTIME_DIR") orelse empty;
     if (ownedPrivateDir(runtime)) return runtime;
-    if (tmp.len > 0 and text.safeAbsolute(tmp) and isDir(tmp)) return tmp;
-    if (isDir("/tmp")) return "/tmp";
+    if (stickyOrPrivateDir(tmp)) return tmp;
+    if (stickyOrPrivateDir("/tmp")) return "/tmp";
     return null;
 }
 
@@ -2265,6 +2321,7 @@ fn writeCache(c: *Ctx, dirfd: sys.fd_t, name: []const u8, o: Outcome) void {
             var it = oc.changes.iterator();
             var first = true;
             while (it.next()) |kv| {
+                if (text.reloadDenied(kv.key_ptr.*)) continue;
                 if (!first) try buf.appendSlice(arena, ", ");
                 first = false;
                 try json.writeCacheString(buf, arena, kv.key_ptr.*);
@@ -2740,9 +2797,16 @@ pub fn limitedDecide(c: *Ctx, env: Map, shell: bool, deadline_ms: i64) error{Os}
             if (cachePath(c, env, shell)) |p| {
                 const dirfd = try openCacheDir(c, p.dir);
                 defer sys.close(dirfd);
-                if (readCache(c, dirfd, p.name, shell)) |o| {
-                    last_cached = true;
-                    return o;
+                const lock_name = c.arena.print("{s}.lock", .{p.name}) catch
+                    return failed(c, was, "timeout", "eessi-arch-guard: decision exceeded the time limit; environment left as it was", null);
+                if (state.openPrivate(dirfd, lock_name, false) catch null) |lockfd| {
+                    defer sys.close(lockfd);
+                    if (linux.errno(linux.flock(lockfd, std.posix.LOCK.EX | std.posix.LOCK.NB)) == .SUCCESS) {
+                        if (readCache(c, dirfd, p.name, shell)) |o| {
+                            last_cached = true;
+                            return o;
+                        }
+                    }
                 }
             }
             return failed(c, was, "timeout", "eessi-arch-guard: decision exceeded the time limit; environment left as it was", null);

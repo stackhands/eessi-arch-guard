@@ -133,6 +133,7 @@ pub fn render(gpa: Allocator, changes: Changes, message: ?[]const u8, shell: boo
             continue;
         };
         if (shell) {
+            if (!text.valueEmitOk(value, true)) return error.UnsafeValue;
             const q = try text.shellQuote(gpa, value);
             defer gpa.free(q);
             try out.appendSlice(gpa, "export ");

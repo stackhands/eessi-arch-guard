@@ -139,13 +139,42 @@ jobs:
           output-dir: dist
       - name: check the tags and contents of every wheel
         run: |
-          python -m pip install --quiet auditwheel
+          python -m pip install --require-hashes --only-binary :all: \
+            -r .github/requirements-release.txt
           ls dist
           test "$(ls dist/*.whl | wc -l)" -eq 2
           for wheel in dist/*.whl; do
             python tools/check_wheel.py "$wheel"
             auditwheel show "$wheel"
           done
+          ARCH=${{ matrix.arch }} python - <<'PY'
+          import hashlib, os, struct, sys
+          from pathlib import Path
+          import zipfile
+          arch = os.environ["ARCH"]
+          other = "aarch64" if arch == "x86_64" else "x86_64"
+          want = {"x86_64": 62, "aarch64": 183}[arch]
+          binary = Path("out/bin/eessi-arch-guard").read_bytes()
+          digest = hashlib.sha256(binary).hexdigest()
+          member = "eessi_arch_guard/bin/eessi-arch-guard"
+          for wheel in sorted(Path("dist").glob("*.whl")):
+              name = wheel.name
+              if arch not in name or other in name:
+                  sys.exit(f"{name}: wheel tag does not match {arch}")
+              with zipfile.ZipFile(wheel) as zf:
+                  info = zf.getinfo(member)
+                  mode = info.external_attr >> 16
+                  if mode & 0o170000 == 0o120000:
+                      sys.exit(f"{name}: {member} is a symlink")
+                  data = zf.read(member)
+              if len(data) < 20 or data[:4] != b"\x7fELF":
+                  sys.exit(f"{name}: bundled binary is not an ELF")
+              machine = struct.unpack_from("<H", data, 18)[0]
+              if machine != want:
+                  sys.exit(f"{name}: e_machine {machine} != {want}")
+              if hashlib.sha256(data).hexdigest() != digest:
+                  sys.exit(f"{name}: bundled binary does not match out/bin/eessi-arch-guard")
+          PY
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: wheels-${{ matrix.arch }}

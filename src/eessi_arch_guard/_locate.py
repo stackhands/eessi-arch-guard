@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import stat
 from pathlib import Path
 from typing import Optional
 
@@ -16,13 +17,22 @@ def _is_binary(path: Optional[str]) -> bool:
     A script of the same name, such as the console script pip generates, is
     not the binary, and running it from here would start this module again.
     """
-    if not path or not os.access(path, os.X_OK) or not os.path.isfile(path):
+    if not path:
         return False
+    flags = os.O_RDONLY | os.O_CLOEXEC | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
     try:
-        with open(path, "rb") as handle:
-            return handle.read(len(_ELF)) == _ELF
+        fd = os.open(path, flags)
     except OSError:
         return False
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or (info.st_mode & 0o111) == 0:
+            return False
+        return os.read(fd, len(_ELF)) == _ELF
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
 
 
 def bundled() -> Optional[str]:

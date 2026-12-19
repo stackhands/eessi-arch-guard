@@ -41,9 +41,9 @@ DEFAULT_FORBID = [
     r"scratch-shar[e]d",
     r"scratch-nod[e]",
     r"eblocalinstal[l]",
-    r"chatgpt\.com",
-    r"claude\.ai",
-    r"perplexity\.ai",
+    r"chatgp[t]\.com",
+    r"claud[e]\.ai",
+    r"perplexit[y]\.ai",
 ]
 
 SCRIPTED_ANCHORS = ("api/",)
@@ -64,7 +64,8 @@ class Page(html.parser.HTMLParser):
                 self.ids.add(attrs[key])
         for key in ("href", "src"):
             value = attrs.get(key)
-            if value is not None and not (tag == "link" and attrs.get("rel") in ("preconnect", "dns-prefetch")):
+            is_preconnect = tag == "link" and attrs.get("rel") in ("preconnect", "dns-prefetch")
+            if value is not None and not is_preconnect:
                 self.links.append((value, self.getpos()[0]))
         if tag in ("script", "style"):
             self._skip += 1
@@ -95,24 +96,45 @@ def check_site(root, forbid, exempt=()):
                 pages[os.path.relpath(path, root)] = parse(path)
 
     for rel, page in sorted(pages.items()):
-        scripted = rel.startswith(SCRIPTED_ANCHORS)
         for href, line in page.links:
             where = f"{rel}:{line}"
             if re.search(r"\.rst(?:[?#]|$)", href.split("?")[0]):
                 errors.append(f"{where}: link to a generated .rst file: {href}")
             parts = urllib.parse.urlsplit(href)
-            if parts.scheme or href.startswith("//") or href.startswith(("mailto:", "data:", "javascript:")):
+            if (
+                parts.scheme
+                or href.startswith("//")
+                or href.startswith(("mailto:", "data:", "javascript:"))
+            ):
                 continue
             if parts.path.startswith("/"):
                 errors.append(f"{where}: root-relative link: {href}")
                 continue
-            target_rel = rel if not parts.path else os.path.normpath(
-                os.path.join(os.path.dirname(rel), urllib.parse.unquote(parts.path))
-            )
-            if target_rel.startswith(".."):
+            if parts.path:
+                segs = [urllib.parse.unquote(s) for s in parts.path.split("/")]
+                if any("/" in s or "\\" in s or "\x00" in s for s in segs):
+                    errors.append(f"{where}: invalid link path: {href}")
+                    continue
+                target_rel = os.path.normpath(os.path.join(os.path.dirname(rel), *segs))
+            else:
+                target_rel = rel
+            if target_rel == ".." or target_rel.startswith(".." + os.sep):
                 errors.append(f"{where}: link leaves the site: {href}")
                 continue
-            target = os.path.join(root, target_rel)
+            try:
+                root_real = os.path.realpath(root)
+                real = os.path.realpath(os.path.join(root, target_rel))
+            except (OSError, ValueError):
+                errors.append(f"{where}: invalid link path: {href}")
+                continue
+            try:
+                contained = os.path.commonpath((root_real, real)) == root_real
+            except ValueError:
+                contained = False
+            if not contained:
+                errors.append(f"{where}: link leaves the site: {href}")
+                continue
+            target = real
             if os.path.isdir(target):
                 target_rel = os.path.join(target_rel, "index.html")
                 target = os.path.join(root, target_rel)
@@ -120,20 +142,24 @@ def check_site(root, forbid, exempt=()):
                 errors.append(f"{where}: no such file: {href}")
                 continue
             fragment = urllib.parse.unquote(parts.fragment)
-            if not fragment or scripted or target_rel.startswith(SCRIPTED_ANCHORS):
+            if not fragment or target_rel.startswith(SCRIPTED_ANCHORS):
                 continue
             target_page = pages.get(os.path.normpath(target_rel))
             if target_page is not None and fragment not in target_page.ids:
                 errors.append(f"{where}: no anchor #{fragment} in {target_rel}")
-        if not scripted and rel not in exempt:
+        if rel not in exempt:
             text = " ".join(page.text)
             for pattern in forbid:
                 found = pattern.search(text)
                 if found:
-                    errors.append(f"{rel}: forbidden text {found.group(0)!r} (pattern {pattern.pattern})")
+                    errors.append(
+                        f"{rel}: forbidden text {found.group(0)!r} (pattern {pattern.pattern})"
+                    )
                 for href, line in page.links:
                     if pattern.search(href):
-                        errors.append(f"{rel}:{line}: forbidden link {href} (pattern {pattern.pattern})")
+                        errors.append(
+                            f"{rel}:{line}: forbidden link {href} (pattern {pattern.pattern})"
+                        )
     return errors, len(pages)
 
 
@@ -157,11 +183,30 @@ def check_sources(roots, forbid):
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("site", help="the built HTML directory")
-    parser.add_argument("--sources", action="append", default=[], help="a source tree to scan for forbidden text")
-    parser.add_argument("--forbid", action="append", default=[], help="another forbidden regular expression")
-    parser.add_argument("--no-default-forbid", action="store_true", help="drop the default forbidden patterns")
-    parser.add_argument("--exempt", action="append", default=[], metavar="PAGE",
-                        help="a built page, relative to the site, whose text is not checked for forbidden names")
+    parser.add_argument(
+        "--sources",
+        action="append",
+        default=[],
+        help="a source tree to scan for forbidden text",
+    )
+    parser.add_argument(
+        "--forbid",
+        action="append",
+        default=[],
+        help="another forbidden regular expression",
+    )
+    parser.add_argument(
+        "--no-default-forbid",
+        action="store_true",
+        help="drop the default forbidden patterns",
+    )
+    parser.add_argument(
+        "--exempt",
+        action="append",
+        default=[],
+        metavar="PAGE",
+        help="a built page, relative to the site, exempt from forbidden-name checks",
+    )
     args = parser.parse_args(argv)
     if not os.path.isfile(os.path.join(args.site, "index.html")):
         print(f"check_site: no index.html in {args.site}", file=sys.stderr)
