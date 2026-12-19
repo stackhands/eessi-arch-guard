@@ -99,9 +99,9 @@ jobs:
           cp out/bin/eessi-arch-guard "dist/eessi-arch-guard-${GITHUB_REF_NAME#v}-${{ matrix.arch }}-linux-musl"
       - name: completion files and man page
         run: |
-          install -d dist/share/completions dist/share/man
+          install -d dist/share/completions dist/share/man/man1
           cp share/completions/* dist/share/completions/
-          cp share/man/eessi-arch-guard.1 dist/share/man/
+          cp share/man/eessi-arch-guard.1 dist/share/man/man1/
           find dist/share -type f | sort
       - name: stage the binary into the package
         run: |
@@ -119,6 +119,34 @@ jobs:
             python tools/check_wheel.py "$wheel"
             auditwheel show "$wheel"
           done
+          ARCH=${{ matrix.arch }} python - <<'PY'
+          import hashlib, os, struct, sys
+          from pathlib import Path
+          import zipfile
+          arch = os.environ["ARCH"]
+          other = "aarch64" if arch == "x86_64" else "x86_64"
+          want = {"x86_64": 62, "aarch64": 183}[arch]
+          binary = Path("out/bin/eessi-arch-guard").read_bytes()
+          digest = hashlib.sha256(binary).hexdigest()
+          member = "eessi_arch_guard/bin/eessi-arch-guard"
+          for wheel in sorted(Path("dist").glob("*.whl")):
+              name = wheel.name
+              if arch not in name or other in name:
+                  sys.exit(f"{name}: wheel tag does not match {arch}")
+              with zipfile.ZipFile(wheel) as zf:
+                  info = zf.getinfo(member)
+                  mode = info.external_attr >> 16
+                  if mode & 0o170000 == 0o120000:
+                      sys.exit(f"{name}: {member} is a symlink")
+                  data = zf.read(member)
+              if len(data) < 20 or data[:4] != b"\x7fELF":
+                  sys.exit(f"{name}: bundled binary is not an ELF")
+              machine = struct.unpack_from("<H", data, 18)[0]
+              if machine != want:
+                  sys.exit(f"{name}: e_machine {machine} != {want}")
+              if hashlib.sha256(data).hexdigest() != digest:
+                  sys.exit(f"{name}: bundled binary does not match out/bin/eessi-arch-guard")
+          PY
           ls dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -152,8 +180,16 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: bin-*
-          merge-multiple: true
-          path: dist
+          path: parts
+      - name: one share tree and the release files
+        run: |
+          set -euo pipefail
+          diff -rq parts/bin-x86_64/share parts/bin-aarch64/share
+          install -d dist
+          cp parts/bin-x86_64/eessi-arch-guard-*-x86_64-linux-musl dist/
+          cp parts/bin-aarch64/eessi-arch-guard-*-aarch64-linux-musl dist/
+          cp parts/bin-x86_64/*.whl parts/bin-aarch64/*.whl dist/
+          cp -a parts/bin-x86_64/share dist/share
       # The completions and man page are one directory tree, the same from both
       # builds; a release asset is a file, so they go out as one archive.
       - name: archive the completion and manpage tree

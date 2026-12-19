@@ -82,7 +82,13 @@ launch_execv(PyObject *self, PyObject *args)
     }
     cargv[n] = NULL;
 
-    (void)execv(PyBytes_AsString(path_bytes), cargv);
+    char *path_c = PyBytes_AsString(path_bytes);
+    if (path_c == NULL) {
+        goto done;
+    }
+    Py_BEGIN_ALLOW_THREADS
+    (void)execv(path_c, cargv);
+    Py_END_ALLOW_THREADS
     PyErr_SetFromErrnoWithFilenameObject(PyExc_OSError, path_obj);
 
 done:

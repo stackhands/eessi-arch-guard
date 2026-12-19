@@ -4,6 +4,7 @@
 //! `cvmfs_config stat` output and compares it with a minimum. Neither changes
 //! the environment or a mount.
 const std = @import("std");
+const linux = std.os.linux;
 const common = @import("zig_common");
 const text = @import("text.zig");
 const envmap = @import("envmap.zig");
@@ -49,17 +50,107 @@ pub fn readRegular(arena: Allocator, path: []const u8, max: usize, failure: *Rea
     };
 }
 
-/// Surrounding whitespace removed, repeated slashes collapsed to one and a
-/// trailing slash dropped (except for "/" itself).
+/// Lexical path normalization. Surrounding whitespace is removed, a NUL byte
+/// ends the path (as the kernel's C string does), `.` and empty components
+/// are dropped, and `..` pops a component. Repeated slashes collapse and a
+/// trailing slash is dropped. `/` stays `/`. A relative path keeps a leading
+/// `..` when it cannot be popped.
 pub fn norm(arena: Allocator, path: []const u8) Allocator.Error![]const u8 {
-    const stripped = common.pytext.pyStrip(path);
-    var out: std.ArrayList(u8) = .empty;
-    for (stripped) |c| {
-        if (c == '/' and out.items.len > 0 and out.items[out.items.len - 1] == '/') continue;
-        try out.append(arena, c);
+    var stripped = common.pytext.pyStrip(path);
+    if (std.mem.indexOfScalar(u8, stripped, 0)) |nul| stripped = stripped[0..nul];
+    if (stripped.len == 0) return "";
+    const absolute = stripped[0] == '/';
+    var parts: std.ArrayList([]const u8) = .empty;
+    var it = std.mem.splitScalar(u8, stripped, '/');
+    while (it.next()) |comp| {
+        if (comp.len == 0 or std.mem.eql(u8, comp, ".")) continue;
+        if (std.mem.eql(u8, comp, "..")) {
+            if (parts.items.len == 0) {
+                if (!absolute) try parts.append(arena, "..");
+                continue;
+            }
+            if (!absolute and std.mem.eql(u8, parts.items[parts.items.len - 1], "..")) {
+                try parts.append(arena, "..");
+            } else {
+                parts.items.len -= 1;
+            }
+            continue;
+        }
+        try parts.append(arena, comp);
     }
-    while (out.items.len > 1 and out.items[out.items.len - 1] == '/') out.items.len -= 1;
+    if (parts.items.len == 0) return if (absolute) "/" else ".";
+    var out: std.ArrayList(u8) = .empty;
+    if (absolute) {
+        for (parts.items) |comp| {
+            try out.append(arena, '/');
+            try out.appendSlice(arena, comp);
+        }
+    } else {
+        for (parts.items, 0..) |comp, i| {
+            if (i != 0) try out.append(arena, '/');
+            try out.appendSlice(arena, comp);
+        }
+    }
     return out.items;
+}
+
+fn covers(target: []const u8, path: []const u8) bool {
+    return std.mem.eql(u8, target, "/") or std.mem.eql(u8, path, target) or
+        (path.len > target.len and std.mem.startsWith(u8, path, target) and path[target.len] == '/');
+}
+
+/// `child` is a directory strictly below `parent` (not `parent` itself).
+fn strictlyUnder(parent: []const u8, child: []const u8) bool {
+    if (!(child.len > parent.len and std.mem.startsWith(u8, child, parent))) return false;
+    if (std.mem.eql(u8, parent, "/")) return true;
+    return child[parent.len] == '/';
+}
+
+fn cvmfsKind(arena: Allocator, fstype: []const u8, source: []const u8) Allocator.Error!?[]const u8 {
+    if (std.mem.eql(u8, fstype, "fuse.cvmfs")) return fstype;
+    if (std.mem.eql(u8, fstype, "fuse") and std.mem.eql(u8, source, "cvmfs2")) {
+        return try std.fmt.allocPrint(arena, "{s}, source cvmfs2", .{fstype});
+    }
+    return null;
+}
+
+const ParsedMount = struct {
+    target: []const u8,
+    fstype: []const u8,
+    source: []const u8,
+    dev: []const u8,
+};
+
+fn parseMounts(arena: Allocator, mountinfo: []const u8) Allocator.Error![]ParsedMount {
+    var list: std.ArrayList(ParsedMount) = .empty;
+    var lines = text.splitLines(mountinfo);
+    while (lines.next()) |line| {
+        const cut = std.mem.find(u8, line, " - ") orelse continue;
+        const head = line[0..cut];
+        const tail = line[cut + 3 ..];
+        const fields = try common.pytext.pySplit(arena, head);
+        if (fields.len < 6) continue;
+        const target = try norm(arena, try unescape(arena, fields[4]));
+        if (target.len == 0 or target[0] != '/') continue;
+        const parts = try common.pytext.pySplit(arena, tail);
+        if (parts.len == 0) continue;
+        try list.append(arena, .{
+            .target = target,
+            .fstype = parts[0],
+            .source = if (parts.len > 1) parts[1] else "",
+            .dev = fields[2],
+        });
+    }
+    return list.items;
+}
+
+fn selectMount(path: []const u8, mounts: []const ParsedMount) ?ParsedMount {
+    var best: ?ParsedMount = null;
+    for (mounts) |m| {
+        if (!covers(m.target, path)) continue;
+        if (best == null or m.target.len >= best.?.target.len) best = m;
+    }
+    return best;
 }
 
 /// mountinfo writes space, tab, newline and backslash as \ooo; an escape
@@ -75,34 +166,21 @@ pub const Mount = struct { target: []const u8, fstype: []const u8, source: []con
 /// The last, longest mount that holds `path`.
 pub fn holdingMount(arena: Allocator, mountinfo: []const u8, path_in: []const u8) Allocator.Error!?Mount {
     const path = try norm(arena, path_in);
-    var best: ?Mount = null;
-    var lines = text.splitLines(mountinfo);
-    while (lines.next()) |line| {
-        const cut = std.mem.find(u8, line, " - ") orelse continue;
-        const head = line[0..cut];
-        const tail = line[cut + 3 ..];
-        const fields = try common.pytext.pySplit(arena, head);
-        if (fields.len < 6) continue;
-        const target = try norm(arena, try unescape(arena, fields[4]));
-        const parts = try common.pytext.pySplit(arena, tail);
-        if (parts.len == 0) continue;
-        const inside = std.mem.eql(u8, target, "/") or std.mem.eql(u8, path, target) or
-            (path.len > target.len and std.mem.startsWith(u8, path, target) and path[target.len] == '/');
-        if (!inside) continue;
-        if (best == null or target.len >= best.?.target.len) best = .{ .target = target, .fstype = parts[0], .source = if (parts.len > 1) parts[1] else "" };
-    }
-    return best;
+    const held = selectMount(path, try parseMounts(arena, mountinfo)) orelse return null;
+    return .{ .target = held.target, .fstype = held.fstype, .source = held.source };
 }
 
-/// The file system type when `repo` is on a CernVM-FS mount. The client
-/// mounts as type `fuse` with the source `cvmfs2`; `fuse.cvmfs` and other
-/// types that name cvmfs count as well.
+/// File system type when `repo` is on CernVM-FS. Only an exact `fuse.cvmfs`
+/// mount, or an exact `fuse` mount whose source is `cvmfs2`, counts. A mount
+/// stacked strictly under `repo` fails the check: the repository tree would
+/// not be the CernVM-FS tree.
 pub fn clientMount(arena: Allocator, mountinfo: []const u8, repo: []const u8) Allocator.Error!?[]const u8 {
-    const held = (try holdingMount(arena, mountinfo, repo)) orelse return null;
-    if (std.mem.find(u8, held.fstype, "cvmfs") != null) return held.fstype;
-    const fuse = std.mem.eql(u8, held.fstype, "fuse") or std.mem.startsWith(u8, held.fstype, "fuse.");
-    if (fuse and std.mem.eql(u8, held.source, "cvmfs2")) return try std.fmt.allocPrint(arena, "{s}, source cvmfs2", .{held.fstype});
-    return null;
+    const path = try norm(arena, repo);
+    const mounts = try parseMounts(arena, mountinfo);
+    const held = selectMount(path, mounts) orelse return null;
+    const kind = (try cvmfsKind(arena, held.fstype, held.source)) orelse return null;
+    for (mounts) |m| if (strictlyUnder(path, m.target)) return null;
+    return kind;
 }
 
 pub const Order = enum { both_missing, site_missing, eessi_missing, site_first, eessi_first, same };
@@ -331,17 +409,75 @@ fn runMountImpl(arena: Allocator, a: MountArgs, env: envmap.Map) Allocator.Error
         say(2, arena, "eessi-arch-guard: cannot read {s}: {s}\n", .{ path, why });
         return 2;
     };
+    // A caller-supplied table is what the operator handed us. The live
+    // mountinfo is this namespace's table, so the path's device has to be
+    // the device of the row that covers it.
+    if (std.mem.eql(u8, path, default_mountinfo)) {
+        if (try clientMount(arena, data, repo)) |_| {
+            if (!try deviceAgreesMount(arena, data, repo)) {
+                const line = try std.fmt.allocPrint(arena, "FAIL {s} is not on a cvmfs mount (device mismatch)\n", .{repo});
+                cli.put(1, line);
+                return 1;
+            }
+        }
+    }
     const r = try report(arena, data, modulepath, repo, site, eessi);
     cli.put(1, r.text);
     return r.status;
 }
 
-/// Read a CernVM-FS repository's catalog revision directly from its kernel
-/// virtual xattr (`user.revision`) via `fgetxattr(2)` without spawning
-/// `cvmfs_config`. Returns `null` when `repo_path` is not a live CVMFS mount
-/// exposing `user.revision`.
+const DevPair = struct { major: u32, minor: u32 };
+
+fn parseDevPair(text_in: []const u8) ?DevPair {
+    const colon = std.mem.findScalar(u8, text_in, ':') orelse return null;
+    if (colon == 0 or colon + 1 >= text_in.len) return null;
+    const major = std.fmt.parseInt(u32, text_in[0..colon], 10) catch return null;
+    const minor = std.fmt.parseInt(u32, text_in[colon + 1 ..], 10) catch return null;
+    return .{ .major = major, .minor = minor };
+}
+
+const Follow = union(enum) { missing, failed, dev: DevPair };
+
+fn followDev(path: []const u8, flags: u32) Follow {
+    if (path.len == 0 or std.mem.indexOfScalar(u8, path, 0) != null) return .failed;
+    const st = fsx.statAtFlags(fsx.cwd, path, flags, fsx.type_statx_mask) catch |err| {
+        return if (err == error.NotFound) .missing else .failed;
+    };
+    return .{ .dev = .{
+        .major = @truncate(st.dev >> 32),
+        .minor = @truncate(st.dev),
+    } };
+}
+
+fn deviceAgrees(path: []const u8, dev_text: []const u8) bool {
+    const want = parseDevPair(dev_text) orelse return false;
+    const follow = linux.AT.NO_AUTOMOUNT | linux.AT.STATX_DONT_SYNC;
+    switch (followDev(path, follow)) {
+        .dev => |got| return got.major == want.major and got.minor == want.minor,
+        .failed => return false,
+        .missing => switch (followDev(path, follow | linux.AT.SYMLINK_NOFOLLOW)) {
+            .dev => return false,
+            else => return true,
+        },
+    }
+}
+
+fn deviceAgreesMount(arena: Allocator, mountinfo: []const u8, repo: []const u8) Allocator.Error!bool {
+    const path = try norm(arena, repo);
+    const held = selectMount(path, try parseMounts(arena, mountinfo)) orelse return false;
+    return deviceAgrees(path, held.dev);
+}
+
+/// Catalog revision from the `user.revision` xattr. Null unless `repo_path`
+/// is on a CernVM-FS mount in this mount namespace and `stat` reports that
+/// mount's device. A directory with a self-set `user.revision` is not enough.
 pub fn liveRevision(arena: Allocator, repo_path: []const u8) ?u64 {
-    const t = (common.fsprofile.readCvmfsTelemetryPath(arena, repo_path) catch return null) orelse return null;
+    var why: ReadFailure = "";
+    const info = readRegular(arena, default_mountinfo, mountinfo_read_max, &why) orelse return null;
+    const path = norm(arena, repo_path) catch return null;
+    if ((clientMount(arena, info, path) catch return null) == null) return null;
+    if (!(deviceAgreesMount(arena, info, path) catch return null)) return null;
+    const t = (common.fsprofile.readCvmfsTelemetryPath(arena, path) catch return null) orelse return null;
     return t.revision;
 }
 
@@ -526,7 +662,37 @@ test "gate reports, compares and names a missing revision" {
     try std.testing.expect(std.mem.find(u8, g.text, "no revision") != null);
 }
 
-test "liveRevision reads user.revision xattr when supported" {
+test "norm resolves dot and dotdot and stops at a NUL" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    try std.testing.expectEqualStrings("/tmp/evil", try norm(a, "/cvmfs/software.eessi.io/../../tmp/evil"));
+    try std.testing.expectEqualStrings("/cvmfs/software.eessi.io", try norm(a, "/cvmfs/software.eessi.io\x00/../../tmp"));
+    try std.testing.expectEqualStrings("/cvmfs/software.eessi.io", try norm(a, "/cvmfs/./software.eessi.io/"));
+    try std.testing.expectEqualStrings("/", try norm(a, "/../../"));
+    try std.testing.expectEqualStrings(".", try norm(a, "."));
+}
+
+test "a dotdot path and a stacked or spoofed mount are not cvmfs" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const parent =
+        "36 35 0:36 / / rw - ext4 /dev/sda1 rw\n" ++
+        "47 36 0:47 / /cvmfs/software.eessi.io rw - fuse.cvmfs software.eessi.io rw\n";
+    try std.testing.expect((try clientMount(a, parent, "/cvmfs/software.eessi.io/../../tmp/evil")) == null);
+    const spoof =
+        "36 35 0:36 / / rw - ext4 /dev/sda1 rw\n" ++
+        "50 36 0:50 / /tmp/evil rw - fuse.notcvmfs evil rw\n" ++
+        "51 36 0:51 / /tmp/also rw - fuse.evil cvmfs2 rw\n";
+    try std.testing.expect((try clientMount(a, spoof, "/tmp/evil")) == null);
+    try std.testing.expect((try clientMount(a, spoof, "/tmp/also")) == null);
+    const stacked = parent ++ "48 47 0:48 / /cvmfs/software.eessi.io/versions rw - tmpfs evil rw\n";
+    try std.testing.expect((try clientMount(a, stacked, "/cvmfs/software.eessi.io")) == null);
+    try std.testing.expect((try clientMount(a, stacked, "/cvmfs/software.eessi.io/versions")) == null);
+}
+
+test "liveRevision ignores user.revision on a directory that is not cvmfs" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
     const a = arena_state.allocator();
@@ -534,7 +700,6 @@ test "liveRevision reads user.revision xattr when supported" {
     defer fsx.deleteTree(a, fsx.cwd, tmp) catch {};
     const fd = try fsx.openDir(fsx.cwd, tmp, false);
     defer sys.close(fd);
-    const rc = std.os.linux.fsetxattr(fd, "user.revision", "34648", 5, 0);
-    if (std.os.linux.errno(rc) != .SUCCESS) return; // tmpfs without user_xattr
-    try std.testing.expectEqual(@as(?u64, 34648), liveRevision(a, tmp));
+    _ = std.os.linux.fsetxattr(fd, "user.revision", "34648", 5, 0);
+    try std.testing.expect(liveRevision(a, tmp) == null);
 }

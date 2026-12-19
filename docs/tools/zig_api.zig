@@ -204,7 +204,12 @@ fn addPage(ctx: *Ctx, fqn: []const u8, path: []const u8, public: bool) !void {
 
 /// The path of the file that `@import(target)` in the file `from` names.
 fn importedFile(ctx: *Ctx, from: []const u8, target: []const u8) ![]const u8 {
-    return std.fs.path.join(ctx.gpa, &.{ std.fs.path.dirname(from) orelse ".", target });
+    const joined = try std.fs.path.join(ctx.gpa, &.{ std.fs.path.dirname(from) orelse ".", target });
+    defer ctx.gpa.free(joined);
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(ctx.gpa);
+    try std.fs.path.resolveAppendPosix(ctx.gpa, &out, &.{joined});
+    return out.toOwnedSlice(ctx.gpa);
 }
 
 /// The dotted name of the page for the file `@import(target)` in the file
