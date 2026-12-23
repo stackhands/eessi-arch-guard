@@ -65,8 +65,13 @@ The release also has wheels for x86_64 and aarch64 Linux (glibc 2.17 or newer): 
 Optional site tools ship in `share/`, each with a how-to:
 
 - The Lmod `SitePackage.lua` hooks warn at module load, track module usage and hide toolchain modules: [Warn at module load](docs/orgmode/howto/warn-at-module-load.org).
-- `eessi-arch-guard --check-mount` checks that the site module tree precedes the EESSI tree and that the repository sits on a cvmfs mount: [Check the client mount](docs/orgmode/howto/check-the-client-mount.org). `share/sitepath.py` takes the same options and runs it. It reads `EESSI_CVMFS_REPO`, `EESSI_SITE_SOFTWARE_PATH`, `EESSI_SOFTWARE_PATH` and `MODULEPATH` when the matching option is absent.
-- `eessi-arch-guard --check-revision --stat FILE [--min N]` reads the CVMFS client revision from `cvmfs_config stat` output, the `REVISION` column of the plain form or the `Revision` line of `stat -v`, and compares it with a minimum: [Check the client revision](docs/orgmode/howto/check-the-client-revision.org). `share/cvmfsrev.py` takes the same options and runs it.
+- `eessi-arch-guard --check-mount` checks that the site module tree precedes the EESSI tree and that the repository sits on a cvmfs mount: [Check the client mount](docs/orgmode/howto/check-the-client-mount.org).
+  `share/sitepath.py` takes the same options and runs it.
+  It reads `EESSI_CVMFS_REPO`, `EESSI_SITE_SOFTWARE_PATH`, `EESSI_SOFTWARE_PATH` and `MODULEPATH` when the matching option is absent.
+  With `--json`, the same check prints one JSON line instead of the text report.
+- `eessi-arch-guard --check-revision --stat FILE [--min N]` reads the CVMFS client revision from `cvmfs_config stat` output, the `REVISION` column of the plain form or the `Revision` line of `stat -v`, and compares it with a minimum: [Check the client revision](docs/orgmode/howto/check-the-client-revision.org).
+  `share/cvmfsrev.py` takes the same options and runs it.
+  With `--json`, the same check prints one JSON line instead of `revision N`.
 
 ## Flags and environment
 
@@ -74,11 +79,25 @@ Optional site tools ship in `share/`, each with a how-to:
 eessi-arch-guard [--shell] [--strict] [--dry-run] [--json] [--chain PATH] [--timeout SEC] [--syslog TARGET] [--restore] [-h|--help] [--version]
 eessi-arch-guard --check-submit --partition NAME [--constraint NAME] [--eb-stack PATH] [--json]
 eessi-arch-guard --check-submit --target TARGET [--eb-stack PATH] [--json]
-eessi-arch-guard --check-mount [--repo PATH] [--site PATH] [--eessi PATH] [--modulepath PATH] [--mountinfo FILE] [--require-input]
-eessi-arch-guard --check-revision --stat FILE [--min N]
+eessi-arch-guard --check-mount [--repo PATH] [--site PATH] [--eessi PATH] [--modulepath PATH] [--mountinfo FILE] [--require-input] [--json]
+eessi-arch-guard --check-revision --stat FILE [--min N] [--json]
 ```
 
-`--shell` prints bash assignments. `--strict` returns status 78 for a failed decision or unexpected exception; successful reloads, no-ops and intentional skips return zero. The default TaskProlog failure policy is unchanged. `--dry-run` loads the configuration, validates `--chain`, inspects the cache read-only, probes CPU and accelerator targets, and prints the decision it would make for the current node and job environment without executing `--chain`, writing cache or state, sending syslog events, or changing the environment. `--check-submit` maps `--partition NAME` and optional `--constraint NAME` through the site configuration, or takes the CPU target itself from `--target TARGET` (for example `x86_64/amd/zen4`) with no site configuration, then uses `--eb-stack PATH` (or configured `eb_stack`) to check `LOADEDMODULES` against the target module tree without changing it. The trees EESSI-extend installs into count too: `EESSI_USER_INSTALL`, `EESSI_PROJECT_INSTALL`, and `HOME/eessi` when neither of those is set, each at `versions/EESSI_VERSION/software/OS/TARGET/modules/all`. With `--json`, that check prints one object with `schema_version` 1 instead of the text summary. `--json` prints one line of JSON with the decision summary on stdout instead of prolog or shell lines on a normal run; with `--dry-run`, it emits the same decision fields plus the diagnostic keys; with `--check-submit`, it emits the check document. `--chain PATH` runs an existing task prolog first. `--timeout SEC` bounds the decision. `--syslog TARGET` (or config `syslog`, or `EESSI_ARCH_GUARD_SYSLOG` when the config names no target) emits structured RFC 5424 or native `systemd-journald` events (`journald`, `syslog`, `unix:///path`, `journal+unix:///path`, `udp://host:port`, `tcp://host:port`) with stable `MSGID` values (`EESSI_ARCH_RELOAD` on reload, `EESSI_ARCH_FAIL` on failure, and `EESSI_ARCH_SKIP` / `EESSI_ARCH_NOOP` when `EESSI_ARCH_GUARD_SYSLOG_ALL=1` or config `syslog_all = 1`). RFC 5424 messages use `[archGuard@<PEN> ...]` structured data (`DEFAULT_SYSLOG_PEN` / `32473`, the IANA RFC 5398 / RFC 5424 section 6.3.2 documentation placeholder until `EESSI_ARCH_GUARD_SYSLOG_PEN` or config `syslog_pen` sets a site or project PEN); native journald records emit `MESSAGE`, `PRIORITY`, `SYSLOG_IDENTIFIER`, `SYSLOG_FACILITY`, `MSGID`, `ARCH_GUARD_KIND`, `ARCH_GUARD_CACHED`, `ARCH_GUARD_STRICT`, `ARCH_GUARD_WAS`, `ARCH_GUARD_NOW`, `ARCH_GUARD_CAUSE`, `SLURM_JOB_ID`, `SLURM_STEP_ID`, and `SLURM_LOCALID`. `--restore` is the helper the prolog execs. `-h` and `--help` print the usage text. `--version` prints the version.
+`--shell` prints bash assignments.
+`--strict` returns status 78 for a failed decision or unexpected exception; successful reloads, no-ops and intentional skips return zero.
+The default TaskProlog failure policy is unchanged.
+`--dry-run` loads the configuration, validates `--chain`, inspects the cache read-only, probes CPU and accelerator targets, and prints the decision it would make for the current node and job environment without executing `--chain`, writing cache or state, sending syslog events, or changing the environment.
+`--check-submit` maps `--partition NAME` and optional `--constraint NAME` through the site configuration, or takes the CPU target itself from `--target TARGET` (for example `x86_64/amd/zen4`) with no site configuration, then uses `--eb-stack PATH` (or configured `eb_stack`) to check `LOADEDMODULES` against the target module tree without changing it.
+The trees EESSI-extend installs into count too: `EESSI_USER_INSTALL`, `EESSI_PROJECT_INSTALL`, and `HOME/eessi` when neither of those is set, each at `versions/EESSI_VERSION/software/OS/TARGET/modules/all`.
+With `--json`, that check prints one object with `schema_version` 1 instead of the text summary.
+`--json` prints one line of JSON with the decision summary on stdout instead of prolog or shell lines on a normal run; with `--dry-run`, it emits the same decision fields plus the diagnostic keys; with `--check-submit`, it emits the check document; with `--check-mount` and `--check-revision`, it emits that check's document instead of the text report.
+`--chain PATH` runs an existing task prolog first.
+`--timeout SEC` bounds the decision.
+`--syslog TARGET` (or config `syslog`, or `EESSI_ARCH_GUARD_SYSLOG` when the config names no target) emits structured RFC 5424 or native `systemd-journald` events (`journald`, `syslog`, `unix:///path`, `journal+unix:///path`, `udp://host:port`, `tcp://host:port`) with stable `MSGID` values (`EESSI_ARCH_RELOAD` on reload, `EESSI_ARCH_FAIL` on failure, and `EESSI_ARCH_SKIP` / `EESSI_ARCH_NOOP` when `EESSI_ARCH_GUARD_SYSLOG_ALL=1` or config `syslog_all = 1`).
+RFC 5424 messages use `[archGuard@<PEN> ...]` structured data (`DEFAULT_SYSLOG_PEN` / `32473`, the IANA RFC 5398 / RFC 5424 section 6.3.2 documentation placeholder until `EESSI_ARCH_GUARD_SYSLOG_PEN` or config `syslog_pen` sets a site or project PEN); native journald records emit `MESSAGE`, `PRIORITY`, `SYSLOG_IDENTIFIER`, `SYSLOG_FACILITY`, `MSGID`, `ARCH_GUARD_KIND`, `ARCH_GUARD_CACHED`, `ARCH_GUARD_STRICT`, `ARCH_GUARD_WAS`, `ARCH_GUARD_NOW`, `ARCH_GUARD_CAUSE`, `SLURM_JOB_ID`, `SLURM_STEP_ID`, and `SLURM_LOCALID`.
+`--restore` is the helper the prolog execs.
+`-h` and `--help` print the usage text.
+`--version` prints the version.
 
 The prolog compares `EESSI_SOFTWARE_SUBDIR` and `EESSI_ACCEL_SUBDIR` with `eessi_archdetect.sh`, walking `<EESSI_PREFIX>/software/<EESSI_OS_TYPE>/<candidate>/software`. It may set `EESSI_SOFTWARE_SUBDIR_OVERRIDE` and drop a stale `EESSI_ARCHDETECT_OPTIONS`. Opt-out and pins: `EESSI_ARCH_GUARD=0`, `EESSI_ARCHDETECT_OPTIONS_OVERRIDE`, `EESSI_ACCELERATOR_TARGET_OVERRIDE`. Loud results set `EESSI_ARCH_GUARD_FAILED`. `EESSI_ARCH_GUARD_MISSING=ignore` restores silence when no software directory exists. `EESSI_ARCH_GUARD_VERBOSE=1` writes skip reasons to stderr; Slurm discards a TaskProlog's stderr, so read them by running the guard by hand inside a task. `EESSI_ARCH_GUARD_RELOADED` is `was->now`. The cache sits under `TMPDIR` if that directory exists, otherwise `/tmp`, and is opened with `O_NOFOLLOW`. The cache file and its `.lock` stay there after the job. The cache key includes `LOADEDMODULES`, `MODULEPATH`, `EESSI_INIT_PREFIX`, `EESSI_PROC_CPUINFO`, `PATH`, the task's allowed processors, and `CUDA_VISIBLE_DEVICES`, `ROCR_VISIBLE_DEVICES`, `GPU_DEVICE_ORDINAL`, `SLURM_STEP_GPUS`, and `SLURM_GPUS_ON_NODE` when those are set. `LMOD_CMD` is the module command the helper execs. `SLURM_CPU_BIND_LIST` and `SLURM_CPU_BIND` name the processors the task will run on, as a mask, a CPU list, or a `cpu[0-3]` hostlist; together with the cpuset and the affinity mask they limit the cpuinfo archdetect sees. `SLURM_JOB_ID`, `SLURM_STEP_ID`, and `SLURM_LOCALID` (local task 0) scope the cache and the `print` line. The helper process is the binary started again with `--restore`, with `PATH`, `HOME`, `LANG`, `LC_ALL`, `TMPDIR`, and `EESSI_ARCH_GUARD_WORKDIR` in its environment.
 
@@ -101,7 +120,18 @@ zig build -Drelease=true
 python3 -m pip install ruff jsonschema
 ruff check src tests share
 TOOL_BIN="$PWD/zig-out/bin/eessi-arch-guard" python3 -m unittest discover -s tests -v
+zig build formal -Dtla2tools=/path/to/tla2tools.jar
 ```
+
+`zig build formal` checks the Lean 4 proofs in `formal/`.
+It also checks the Temporal Logic of Actions models there.
+Each broken variant must fail.
+It needs `lean` from elan and `java`.
+`-Dtla2tools=/path/to/tla2tools.jar` names `tla2tools.jar`.
+`formal/lean-toolchain` pins `leanprover/lean4:v4.34.1`.
+elan reads that pin from `formal/`.
+The first Lean run needs the network to install that toolchain.
+CI does not include `zig build formal`.
 
 A test that pins a whole output compares it with a file under `tests/golden/`; `RECORD=1` rewrites those files from the binary, and the diff is the review. Tests that put a root-owned configuration file beside the binary call `sudo` and need passwordless `sudo`. [COMPAT.md](COMPAT.md) records the differences from the Python guard of releases before 0.4, for sites that move off it.
 

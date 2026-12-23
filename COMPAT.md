@@ -287,7 +287,8 @@ All values come from `os.environ` copied at L1751 unless a row says the helper r
 
 ## Where the binary differs on purpose
 
-The rows above describe the Python guard at 0.2.0. The binary keeps everything above except the following, and it adds `--check-mount` and `--check-revision`, which replace `share/sitepath.py` and `share/cvmfsrev.py` as standalone Python programs (the scripts remain as launchers with the same options; their messages start with `eessi-arch-guard:` instead of the script name).
+The rows above describe the Python guard at 0.2.0.
+The binary keeps everything above except the following, and it adds `--check-mount` and `--check-revision`, which replace `share/sitepath.py` and `share/cvmfsrev.py` as standalone Python programs (the scripts remain as launchers with the same options; their messages start with `eessi-arch-guard:` instead of the script name).
 
 | case | Python guard | binary |
 |---|---|---|
@@ -311,3 +312,4 @@ The rows above describe the Python guard at 0.2.0. The binary keeps everything a
 | a capital sigma in a cpuinfo field name after a letter and U+1734, the Hanunoo sign pamudpod | medial `σ` on Python 3.11 and later, whose Unicode no longer counts U+1734 as case-ignorable | final `ς`, as Unicode 13.0.0 and Python 3.9 and 3.10 have it |
 | a capital sigma in a cpuinfo field name after a letter and U+1171E, the Ahom consonant sign medial ra | medial `σ` on Python 3.14 and later, whose Unicode 16.0.0 no longer counts U+1171E as case-ignorable | final `ς`, as Unicode 13.0.0 and Python 3.9 to 3.13 have it |
 | a failed close of the cache lock after the deadline, `SIGTERM` or another `OSError` | `finally: os.close(lockfd)` raises the close's `OSError` over the first one, and the guard prints its skip line | the guard keeps the timeout, the termination or the first `OSError` and drops the failed close |
+| `--json` on `--check-mount` and `--check-revision` | neither command exists | one stdout line, `schema_version` 1, `kind` `check-mount` or `check-revision`; the text report is replaced; a usage or read error stays on stderr and the line names it |

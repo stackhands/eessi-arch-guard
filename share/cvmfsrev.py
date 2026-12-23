@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Report a CVMFS client revision, and compare it only when asked.
 
-This runs ``eessi-arch-guard --check-revision`` with the same arguments, so the
-logic lives in the binary. ``--stat FILE`` names the output of ``cvmfs_config
-stat``; ``--min N`` fails when the client is older than N.
+This runs ``eessi-arch-guard --check-revision`` with the same arguments.
+The logic lives in the binary.
+``--stat FILE`` names the output of ``cvmfs_config stat``.
+``--min N`` fails when the client is older than N.
+``--json`` prints one line instead of ``revision N``.
 """
 
 import os

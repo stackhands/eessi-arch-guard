@@ -49,7 +49,8 @@ const help_text =
     \\       eessi-arch-guard --check-submit --target TARGET [--eb-stack PATH] [--json]
     \\       eessi-arch-guard --check-mount [--repo PATH] [--site PATH] [--eessi PATH]
     \\                        [--modulepath PATH] [--mountinfo FILE] [--require-input]
-    \\       eessi-arch-guard --check-revision --stat FILE [--min N]
+    \\                        [--json]
+    \\       eessi-arch-guard --check-revision --stat FILE [--min N] [--json]
     \\
     \\Slurm TaskProlog: when the loaded EESSI CPU or accelerator target is not this
     \\node's, print export/unset lines for the reloaded module environment.
@@ -64,7 +65,8 @@ const help_text =
     \\--dry-run evaluates config, chain, probes, and decision without writing state.
     \\--json prints one line of JSON with schema_version 1. On a decision run it
     \\replaces prolog or shell lines; with --dry-run it also carries the diagnostic
-    \\keys; with --check-submit it replaces the text summary.
+    \\keys; with --check-submit it replaces the text summary; with --check-mount
+    \\and --check-revision it replaces the text report.
     \\--chain PATH runs an existing task prolog first. Slurm does not pass arguments,
     \\so a site sets this in a wrapper or in a root-owned eessi-arch-guard.conf.
     \\--timeout SEC bounds the decision. The default is 60 seconds.
@@ -1830,8 +1832,9 @@ fn realMain(arena: Allocator, argv0: []const u8, argv: []const []const u8, envp:
         .modulepath = args.modulepath,
         .mountinfo = args.mountinfo,
         .require_input = args.require_input,
+        .json = args.json,
     }, env);
-    if (args.check_revision) return sitetools.runRevisionWithRepo(arena, args.stat, args.repo, args.min);
+    if (args.check_revision) return sitetools.runRevisionWithRepo(arena, args.stat, args.repo, args.min, args.json);
 
     // The time limit counts from here: it covers the chained prolog and
     // the decision together.
@@ -2055,7 +2058,7 @@ pub fn main(init: std.process.Init.Minimal) u8 {
     emergency_shell = contains(argv, "--shell") or contains(argv, "--dry-run");
     emergency_strict = contains(argv, "--strict");
     emergency_json_shell = contains(argv, "--shell");
-    emergency_json = contains(argv, "--json") and !contains(argv, "--dry-run") and !contains(argv, "--check-submit");
+    emergency_json = contains(argv, "--json") and !contains(argv, "--dry-run") and !contains(argv, "--check-submit") and !contains(argv, "--check-mount") and !contains(argv, "--check-revision");
     installCrashHandlers();
     return realMain(arena, argv0, argv, init.environ.block.slice.ptr);
 }
@@ -2095,6 +2098,12 @@ test "parseArgs" {
     try std.testing.expectEqualStrings("cpu", f.partition.?);
     try std.testing.expectEqualStrings("zen4", f.constraint.?);
     try std.testing.expectEqualStrings("/opt/bin/eb-stack", f.eb_stack.?);
+    const g = try parseArgs(gpa, &.{ "--check-mount", "--json" });
+    try std.testing.expect(g.check_mount and g.json);
+    const h = try parseArgs(gpa, &.{ "--check-revision", "--json", "--stat", "stat.txt", "--min", "3" });
+    try std.testing.expect(h.check_revision and h.json);
+    try std.testing.expectEqualStrings("stat.txt", h.stat.?);
+    try std.testing.expectEqualStrings("3", h.min.?);
 }
 
 test "parseEnvRules and applyEnvRules match CPU and accel globs safely" {

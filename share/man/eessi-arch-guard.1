@@ -14,9 +14,10 @@ eessi-arch-guard \- reload an EESSI module stack that was loaded for another CPU
 .B eessi-arch-guard \-\-check\-mount
 [\fB\-\-repo\fR \fIPATH\fR] [\fB\-\-site\fR \fIPATH\fR] [\fB\-\-eessi\fR \fIPATH\fR]
 [\fB\-\-modulepath\fR \fIPATH\fR] [\fB\-\-mountinfo\fR \fIFILE\fR] [\fB\-\-require\-input\fR]
+[\fB\-\-json\fR]
 .br
 .B eessi-arch-guard \-\-check\-revision \-\-stat
-\fIFILE\fR [\fB\-\-min\fR \fIN\fR]
+\fIFILE\fR [\fB\-\-min\fR \fIN\fR] [\fB\-\-json\fR]
 .SH DESCRIPTION
 Slurm TaskProlog. When the loaded EESSI CPU or accelerator target is not the
 target of the node, it prints export and unset lines for the reloaded module
@@ -34,6 +35,10 @@ Evaluate the configuration, chain, probes and decision without writing state.
 .TP
 \fB\-\-json\fR
 Print one line of JSON with schema_version 1.
+On a decision run it replaces prolog or shell lines.
+With \fB\-\-dry\-run\fR it also carries the diagnostic keys.
+With \fB\-\-check\-submit\fR it replaces the text summary.
+With \fB\-\-check\-mount\fR and \fB\-\-check\-revision\fR it replaces the text report.
 .TP
 \fB\-\-chain\fR \fIPATH\fR
 Run an existing task prolog first.

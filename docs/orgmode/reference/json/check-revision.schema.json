@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://stackhands.github.io/eessi-arch-guard/reference/json/check-revision.schema.json",
+  "title": "eessi-arch-guard --check-revision --json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "kind",
+    "source",
+    "revision",
+    "minimum",
+    "message",
+    "exit",
+    "exit_semantic"
+  ],
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "kind": { "type": "string", "const": "check-revision" },
+    "source": {
+      "type": ["string", "null"],
+      "enum": ["stat", "xattr", null]
+    },
+    "revision": { "type": ["integer", "null"], "minimum": 0 },
+    "minimum": { "type": ["integer", "null"], "minimum": 0 },
+    "message": { "type": ["string", "null"] },
+    "exit": { "type": "integer", "minimum": 0, "maximum": 255 },
+    "exit_semantic": {
+      "type": "string",
+      "enum": ["ok", "behind", "invalid"]
+    }
+  }
+}

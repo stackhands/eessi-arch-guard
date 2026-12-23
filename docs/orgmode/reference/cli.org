@@ -13,8 +13,8 @@ This page describes the static binary. The Python package runs the same binary w
 eessi-arch-guard [--shell] [--strict] [--dry-run] [--json] [--chain PATH] [--timeout SEC] [--syslog TARGET] [--restore] [-h|--help] [--version]
 eessi-arch-guard --check-submit --partition NAME [--constraint NAME] [--eb-stack PATH] [--json]
 eessi-arch-guard --check-submit --target TARGET [--eb-stack PATH] [--json]
-eessi-arch-guard --check-mount [--repo PATH] [--site PATH] [--eessi PATH] [--modulepath PATH] [--mountinfo FILE] [--require-input]
-eessi-arch-guard --check-revision --stat FILE [--min N]
+eessi-arch-guard --check-mount [--repo PATH] [--site PATH] [--eessi PATH] [--modulepath PATH] [--mountinfo FILE] [--require-input] [--json]
+eessi-arch-guard --check-revision --stat FILE [--min N] [--json]
 #+end_example
 
 =eessi-arch-guard --help= prints:
@@ -28,7 +28,8 @@ usage: eessi-arch-guard [--shell] [--strict] [--dry-run] [--json]
        eessi-arch-guard --check-submit --target TARGET [--eb-stack PATH] [--json]
        eessi-arch-guard --check-mount [--repo PATH] [--site PATH] [--eessi PATH]
                         [--modulepath PATH] [--mountinfo FILE] [--require-input]
-       eessi-arch-guard --check-revision --stat FILE [--min N]
+                        [--json]
+       eessi-arch-guard --check-revision --stat FILE [--min N] [--json]
 
 Slurm TaskProlog: when the loaded EESSI CPU or accelerator target is not this
 node's, print export/unset lines for the reloaded module environment.
@@ -43,7 +44,8 @@ with no site config.
 --dry-run evaluates config, chain, probes, and decision without writing state.
 --json prints one line of JSON with schema_version 1. On a decision run it
 replaces prolog or shell lines; with --dry-run it also carries the diagnostic
-keys; with --check-submit it replaces the text summary.
+keys; with --check-submit it replaces the text summary; with --check-mount
+and --check-revision it replaces the text report.
 --chain PATH runs an existing task prolog first. Slurm does not pass arguments,
 so a site sets this in a wrapper or in a root-owned eessi-arch-guard.conf.
 --timeout SEC bounds the decision. The default is 60 seconds.
@@ -54,7 +56,6 @@ module directory precedes the EESSI one on MODULEPATH; exit 0 when both hold.
 client revision, and exits 1 when it is older than --min N.
 --restore reads a JSON restore request on stdin and writes the JSON result.
 -h, --help print this text. --version prints the version.
-
 #+end_example
 
 ** Arguments
@@ -79,7 +80,7 @@ Slurm starts a =TaskProlog= with no arguments at all.
 | =--chain PATH=, =--chain=PATH=   | Run =PATH= first, in prolog mode only, as described under Exit status. =PATH= must be absolute, free of newline, carriage return and NUL, a regular file and executable; otherwise =eessi-arch-guard: --chain is not an absolute executable= goes to stderr and nothing is chained. A value given here, even an empty or a refused one, replaces the =chain= of the configuration file.                                        |
 | =--timeout SEC=, =--timeout=SEC= | The time limit in seconds for the chained prolog and the decision together, replacing the =timeout= of the configuration file; the default is 60. A run still blocked in a call of its own 5 seconds after the limit ends with a skip line and status 0. =SEC= is read as a floating-point number, and must be greater than 0 and at most 2147483.647, the longest wait for a command that Python's =subprocess= can make; otherwise =eessi-arch-guard: --timeout is not a positive number of seconds at most 2147483.647= goes to stderr and the earlier value stays. |
 | =--syslog TARGET=, =--syslog=TARGET= | Send structured decision events to =TARGET= (=journald=, =syslog=, =unix:///path=, =journal+unix:///path=, =udp://host:port=, or =tcp://host:port=), replacing =syslog= in the configuration file, which in turn comes before =EESSI_ARCH_GUARD_SYSLOG=. An empty value disables logging. An invalid value writes a warning to stderr and disables logging. |
-| =--json=                         | Print one line of JSON with =schema_version= 1. On a normal decision run, that line replaces prolog or shell lines. With =--dry-run=, it carries the same decision fields plus the diagnostic keys. With =--check-submit=, it replaces the text summary. [[file:json-output.org][Machine-readable command output]] lists the schema and how exit codes appear in the document. |
+| =--json=                         | Print one line of JSON with =schema_version= 1. On a normal decision run, that line replaces prolog or shell lines. With =--dry-run=, it carries the same decision fields plus the diagnostic keys. With =--check-submit=, it replaces the text summary. For =--check-mount= and =--check-revision=, the text report becomes that line. [[file:json-output.org][Machine-readable command output]] lists the schema and how exit codes appear in the document. |
 | =--restore=                      | Run as the restore helper: read one JSON request on stdin and write one JSON reply on stdout. The guard starts itself this way; a site or a user has no use for it.                                                                                                                                                                                                                                                            |
 | =-h=, =--help=                   | Print the usage text above on stdout and exit 0.                                                                                                                                                                                                                                                                                                                                                                               |
 | =--version=                      | Print the version on stdout and exit 0.                                                                                                                                                                                                                                                                                                                                                                                        |
@@ -112,11 +113,11 @@ The decision reads the task's environment: the variables the =EESSI= module sets
 
 A chained prolog that is still running at the time limit is not one of these cases: the guard stops it, prints the skip line =eessi-arch-guard: skipped, TimeoutExpired: the chained prolog exceeded the time limit=, and exits 0, or 78 with =--strict=.
 
-With =--json=, the decision document's =exit= and =exit_semantic= fields repeat
-the status the process returns for a finished decision; [[file:json-output.org][Machine-readable command output]] lists every case. A chained prolog failure
-prints no JSON on stdout.
-With =--check-submit --json=, stdout is one check document instead of the text
-summary, and its =exit= and =exit_semantic= fields repeat the check status.
+With =--json=, the decision document's =exit= and =exit_semantic= fields repeat the status the process returns for a finished decision; [[file:json-output.org][Machine-readable command output]] lists every case.
+A chained prolog failure prints no JSON on stdout.
+With =--check-submit --json=, stdout is one check document instead of the text summary, and its =exit= and =exit_semantic= fields repeat the check status.
+With =--check-mount --json= or =--check-revision --json=, the mount or revision check prints one JSON line in place of its text report.
+That line carries the exit status in =exit= and =exit_semantic=.
 
 ** Files
 
@@ -150,6 +151,8 @@ With =--shell=, stdout holds only the =export= and =unset= lines, and the messag
 With =--dry-run=, stdout holds =key: value= diagnostic lines (or one JSON object with =--json=), no Slurm directive is emitted, =--chain= is validated without running, no syslog event is sent, and no cache or lock file is written.
 With =--check-submit=, stdout holds one availability line when every loaded application module is present, and nothing when one is absent or the check is invalid.
 With =--check-submit --json=, that line is one JSON object instead, and the absence and error lines stay on stderr.
+With =--check-mount --json= or =--check-revision --json=, the guard prints one JSON object for the mount or revision.
+A usage or read error stays on stderr.
 [[file:failures.org][Messages and markers]] lists the messages.
 
 *** Standard error

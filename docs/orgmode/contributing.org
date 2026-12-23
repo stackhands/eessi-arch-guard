@@ -32,6 +32,7 @@ zig build -Drelease=true
 python3 -m pip install setuptools
 python3 setup.py build_ext --inplace
 TOOL_BIN="$PWD/zig-out/bin/eessi-arch-guard" python3 -m unittest discover -s tests
+zig build formal -Dtla2tools=/path/to/tla2tools.jar
 #+end_src
 
 The tests import =eessi_arch_guard= from =src/=, and the package needs its C extension =_launch=: =python3 setup.py build_ext --inplace= compiles it into =src/eessi_arch_guard/=.
@@ -43,6 +44,16 @@ On a free-threaded Python it builds a plain extension; on any other it builds ag
 A test that pins a whole output compares it with a file under =tests/golden/=; =RECORD=1= rewrites those files from the binary, and the diff is the review.
 The sudo-using tests need passwordless =sudo=: they put a root-owned configuration file beside the binary.
 CI also runs =ruff check src tests= and =zig fmt --check build.zig build.zig.zon zig=.
+=zig build formal -Dtla2tools=/path/to/tla2tools.jar= checks the Lean 4 proofs in =formal/=.
+It also checks the Temporal Logic of Actions models there.
+Each broken variant must fail.
+It needs =lean= from elan and =java=.
+=-Dtla2tools=/path/to/tla2tools.jar= names =tla2tools.jar=.
+=formal/lean-toolchain= pins =leanprover/lean4:v4.34.1=.
+elan reads that pin from =formal/=.
+The first Lean run needs the network to install that toolchain.
+CI does not include =zig build formal=.
+=formal/COVERAGE.md= names the Zig function each model covers.
 A deliberate difference from the Python guard of releases before 0.4 has its row in =COMPAT.md=, which [[file:reference/compatibility.org][Compatibility]] shows.
 
 ** Build the documentation

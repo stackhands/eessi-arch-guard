@@ -41,8 +41,75 @@ pub fn build(b: *std.Build) void {
     b.step("docs", "Generate the API reference").dependOn(&docs.step);
 
     const unit = b.addTest(.{ .root_module = mod });
-    const test_step = b.step("test", "Run the Zig unit tests");
+    const formal = b.step("formal", "Check the Lean 4 proofs and the Temporal Logic of Actions models in formal/");
+    const formal_dir = b.path("formal");
+    // elan reads formal/lean-toolchain from the working directory.
+    const lean_pin = b.addSystemCommand(&.{ "lean", "--version" });
+    lean_pin.setCwd(formal_dir);
+    lean_pin.has_side_effects = true;
+    lean_pin.expectExitCode(0);
+    lean_pin.expectStdOutMatch("version 4.34.1,");
+    formal.dependOn(&lean_pin.step);
+    const lean_run = b.addSystemCommand(&.{ "lean", "SiteCheck.lean" });
+    lean_run.setCwd(formal_dir);
+    lean_run.has_side_effects = true;
+    lean_run.step.dependOn(&lean_pin.step);
+    formal.dependOn(&lean_run.step);
+    const broken_lean = [_][]const u8{
+        "broken/CountFitsBound.lean",
+        "broken/CountFitsPast.lean",
+        "broken/MissingRevision.lean",
+        "broken/OlderRevision.lean",
+        "broken/CurrentRevision.lean",
+        "broken/ExitCodes.lean",
+        "broken/CountFitsAbsent.lean",
+        "broken/NoMinimum.lean",
+        "broken/CountFitsIff.lean",
+    };
+    for (broken_lean) |file| {
+        const run = b.addSystemCommand(&.{ "lean", file });
+        run.setCwd(formal_dir);
+        run.step.dependOn(&lean_pin.step);
+        run.expectExitCode(1);
+        run.expectStdOutMatch("is false");
+        run.has_side_effects = true;
+        formal.dependOn(&run.step);
+    }
+    const tla_jar = b.option([]const u8, "tla2tools", "Path to tla2tools.jar") orelse "tla2tools.jar";
+    const tla_runs = [_]struct { cfg: []const u8, meta: []const u8, code: u8, mark: []const u8 }{
+        .{ .cfg = "formal/SiteCheck.cfg", .meta = ".zig-cache/tlc-good", .code = 0, .mark = "No error has been found." },
+        .{ .cfg = "formal/SiteCheck-broken.cfg", .meta = ".zig-cache/tlc-broken", .code = 12, .mark = "Invariant OneJsonLine is violated." },
+        .{ .cfg = "formal/SiteCheck-broken-usage.cfg", .meta = ".zig-cache/tlc-broken-usage", .code = 12, .mark = "Invariant MissingInputIsUsage is violated." },
+        .{ .cfg = "formal/SiteCheck-broken-table.cfg", .meta = ".zig-cache/tlc-broken-table", .code = 12, .mark = "Invariant TableNeedsInputs is violated." },
+    };
+    for (tla_runs) |item| {
+        const run = b.addSystemCommand(&.{
+            "java",
+            "-XX:+UseParallelGC",
+            "-cp",
+            tla_jar,
+            "tlc2.TLC",
+            "-nowarning",
+            "-workers",
+            "1",
+            "-noGenerateSpecTE",
+            "-metadir",
+            item.meta,
+            "-config",
+            item.cfg,
+            "formal/SiteCheck.tla",
+        });
+        run.setCwd(b.path("."));
+        // The model checker exits 12 when an invariant fails.
+        run.expectExitCode(item.code);
+        run.expectStdOutMatch(item.mark);
+        run.has_side_effects = true;
+        formal.dependOn(&run.step);
+    }
+
+    const test_step = b.step("test", "Run the Zig unit tests and the mount and revision checks");
     test_step.dependOn(&b.addRunArtifact(unit).step);
+    addCheckJson(b, exe, test_step);
 
     // The Python test suite against this binary, run in the build root:
     // -s tests is relative, and zig build may be started in a subdirectory.
@@ -53,4 +120,215 @@ pub fn build(b: *std.Build) void {
     // The cache hashes the binary, not the Python files the suite reads.
     suite.has_side_effects = true;
     b.step("suite", "Run the Python test suite against the binary").dependOn(&suite.step);
+}
+
+const site_modules = "/opt/site/modules/all";
+const eessi_modules = "/cvmfs/software.eessi.io/versions/2026.06/software/linux/x86_64/amd/zen4/modules/all";
+const wide_count = "18446744073709551615";
+const signed_max = "9223372036854775807";
+const signed_past = "9223372036854775808";
+const unsigned_past = "18446744073709551616";
+
+const CheckJson = struct {
+    name: []const u8,
+    args: []const []const u8,
+    code: u8,
+    stdout: []const u8,
+    stderr: []const u8,
+};
+
+fn addCheckJson(b: *std.Build, exe: *std.Build.Step.Compile, test_step: *std.Build.Step) void {
+    const files = b.addWriteFiles();
+    _ = files.add("mount-cvmfs", "36 35 0:36 / / rw,relatime - ext4 /dev/sda1 rw\n" ++
+        "47 36 0:47 / /cvmfs/software.eessi.io rw,nosuid,nodev - fuse.cvmfs software.eessi.io rw\n");
+    _ = files.add("mount-plain", "36 35 0:36 / / rw - ext4 /dev/sda1 rw\n");
+    _ = files.add("mount-empty", "");
+    _ = files.add("rev42", "Revision: 42\n");
+    _ = files.add("rev-none", "Connected via proxy DIRECT\n");
+    _ = files.add("rev-wide", "Revision: " ++ wide_count ++ "\n");
+    _ = files.add("rev-signed", "Revision: " ++ signed_max ++ "\n");
+    _ = files.add("rev-past", "Revision: " ++ signed_past ++ "\n");
+    _ = files.add("rev-over", "Revision: " ++ unsigned_past ++ "\n");
+    const root = files.getDirectory();
+    const site_first = site_modules ++ ":" ++ eessi_modules;
+    const eessi_first = eessi_modules ++ ":" ++ site_modules;
+    const mount_text = "ok   /cvmfs/software.eessi.io is on a cvmfs mount (fuse.cvmfs)\n" ++
+        "ok   site modules " ++ site_modules ++ " precede " ++ eessi_modules ++ "\n";
+    const behind_wide = "behind revision 42 is older than " ++ wide_count ++ "\n";
+    const checks = [_]CheckJson{
+        .{
+            .name = "check-mount json replaces a passing report",
+            .args = &.{ "--check-mount", "--site", site_modules, "--eessi", eessi_modules, "--modulepath", site_first, "--mountinfo", "mount-cvmfs", "--json" },
+            .code = 0,
+            .stdout = "{\"eessi\": \"" ++ eessi_modules ++ "\", \"exit\": 0, \"exit_semantic\": \"ok\", \"fstype\": \"fuse.cvmfs\", \"kind\": \"check-mount\", \"message\": null, \"mount\": \"cvmfs\", \"order\": \"site_first\", \"repo\": \"/cvmfs/software.eessi.io\", \"schema_version\": 1, \"site\": \"" ++ site_modules ++ "\"}\n",
+            .stderr = "",
+        },
+        .{
+            .name = "check-mount json names eessi-first",
+            .args = &.{ "--check-mount", "--site", site_modules, "--eessi", eessi_modules, "--modulepath", eessi_first, "--mountinfo", "mount-cvmfs", "--json" },
+            .code = 1,
+            .stdout = "{\"eessi\": \"" ++ eessi_modules ++ "\", \"exit\": 1, \"exit_semantic\": \"failed\", \"fstype\": \"fuse.cvmfs\", \"kind\": \"check-mount\", \"message\": null, \"mount\": \"cvmfs\", \"order\": \"eessi_first\", \"repo\": \"/cvmfs/software.eessi.io\", \"schema_version\": 1, \"site\": \"" ++ site_modules ++ "\"}\n",
+            .stderr = "",
+        },
+        .{
+            .name = "check-mount json names another filesystem",
+            .args = &.{ "--check-mount", "--site", site_modules, "--eessi", eessi_modules, "--modulepath", site_first, "--mountinfo", "mount-plain", "--json" },
+            .code = 1,
+            .stdout = "{\"eessi\": \"" ++ eessi_modules ++ "\", \"exit\": 1, \"exit_semantic\": \"failed\", \"fstype\": \"ext4\", \"kind\": \"check-mount\", \"message\": null, \"mount\": \"other\", \"order\": \"site_first\", \"repo\": \"/cvmfs/software.eessi.io\", \"schema_version\": 1, \"site\": \"" ++ site_modules ++ "\"}\n",
+            .stderr = "",
+        },
+        .{
+            .name = "check-mount json names a missing mount",
+            .args = &.{ "--check-mount", "--site", site_modules, "--eessi", eessi_modules, "--modulepath", site_first, "--mountinfo", "mount-empty", "--json" },
+            .code = 1,
+            .stdout = "{\"eessi\": \"" ++ eessi_modules ++ "\", \"exit\": 1, \"exit_semantic\": \"failed\", \"fstype\": null, \"kind\": \"check-mount\", \"message\": null, \"mount\": \"absent\", \"order\": \"site_first\", \"repo\": \"/cvmfs/software.eessi.io\", \"schema_version\": 1, \"site\": \"" ++ site_modules ++ "\"}\n",
+            .stderr = "",
+        },
+        .{
+            .name = "check-mount json keeps a usage error on stderr",
+            .args = &.{ "--check-mount", "--json", "--mountinfo", "mount-cvmfs" },
+            .code = 2,
+            .stdout = "{\"eessi\": null, \"exit\": 2, \"exit_semantic\": \"invalid\", \"fstype\": null, \"kind\": \"check-mount\", \"message\": \"--check-mount needs --site and --eessi, or EESSI_SITE_SOFTWARE_PATH and EESSI_SOFTWARE_PATH\", \"mount\": null, \"order\": null, \"repo\": \"/cvmfs/software.eessi.io\", \"schema_version\": 1, \"site\": null}\n",
+            .stderr = "eessi-arch-guard: --check-mount needs --site and --eessi, or EESSI_SITE_SOFTWARE_PATH and EESSI_SOFTWARE_PATH\n",
+        },
+        .{
+            .name = "check-mount json keeps a given usage-error path as given",
+            .args = &.{ "--check-mount", "--json", "--eessi", "/cvmfs/software.eessi.io/versions/2026.06/software/linux/x86_64/amd/zen4/", "--mountinfo", "mount-cvmfs" },
+            .code = 2,
+            .stdout = "{\"eessi\": \"/cvmfs/software.eessi.io/versions/2026.06/software/linux/x86_64/amd/zen4\", \"exit\": 2, \"exit_semantic\": \"invalid\", \"fstype\": null, \"kind\": \"check-mount\", \"message\": \"--check-mount needs --site and --eessi, or EESSI_SITE_SOFTWARE_PATH and EESSI_SOFTWARE_PATH\", \"mount\": null, \"order\": null, \"repo\": \"/cvmfs/software.eessi.io\", \"schema_version\": 1, \"site\": null}\n",
+            .stderr = "eessi-arch-guard: --check-mount needs --site and --eessi, or EESSI_SITE_SOFTWARE_PATH and EESSI_SOFTWARE_PATH\n",
+        },
+        .{
+            .name = "check-mount json names a missing mount table",
+            .args = &.{ "--check-mount", "--json", "--site", site_modules, "--eessi", eessi_modules, "--mountinfo", "absent" },
+            .code = 2,
+            .stdout = "{\"eessi\": \"" ++ eessi_modules ++ "\", \"exit\": 2, \"exit_semantic\": \"invalid\", \"fstype\": null, \"kind\": \"check-mount\", \"message\": \"cannot read absent: [Errno 2] No such file or directory\", \"mount\": null, \"order\": null, \"repo\": \"/cvmfs/software.eessi.io\", \"schema_version\": 1, \"site\": \"" ++ site_modules ++ "\"}\n",
+            .stderr = "eessi-arch-guard: cannot read absent: [Errno 2] No such file or directory\n",
+        },
+        .{
+            .name = "check-mount text report stays without json",
+            .args = &.{ "--check-mount", "--site", site_modules, "--eessi", eessi_modules, "--modulepath", site_first, "--mountinfo", "mount-cvmfs" },
+            .code = 0,
+            .stdout = mount_text,
+            .stderr = "",
+        },
+        .{
+            .name = "check-revision json reports the revision",
+            .args = &.{ "--check-revision", "--stat", "rev42", "--json" },
+            .code = 0,
+            .stdout = "{\"exit\": 0, \"exit_semantic\": \"ok\", \"kind\": \"check-revision\", \"message\": null, \"minimum\": null, \"revision\": 42, \"schema_version\": 1, \"source\": \"stat\"}\n",
+            .stderr = "",
+        },
+        .{
+            .name = "check-revision json names a revision that is behind",
+            .args = &.{ "--check-revision", "--stat", "rev42", "--min", "50", "--json" },
+            .code = 1,
+            .stdout = "{\"exit\": 1, \"exit_semantic\": \"behind\", \"kind\": \"check-revision\", \"message\": null, \"minimum\": 50, \"revision\": 42, \"schema_version\": 1, \"source\": \"stat\"}\n",
+            .stderr = "behind revision 42 is older than 50\n",
+        },
+        .{
+            .name = "check-revision json names a missing revision",
+            .args = &.{ "--check-revision", "--stat", "rev-none", "--min", "50", "--json" },
+            .code = 2,
+            .stdout = "{\"exit\": 2, \"exit_semantic\": \"invalid\", \"kind\": \"check-revision\", \"message\": \"no revision in the stat output\", \"minimum\": 50, \"revision\": null, \"schema_version\": 1, \"source\": \"stat\"}\n",
+            .stderr = "eessi-arch-guard: no revision in the stat output\n",
+        },
+        .{
+            .name = "check-revision json names a missing stat argument",
+            .args = &.{ "--check-revision", "--json" },
+            .code = 2,
+            .stdout = "{\"exit\": 2, \"exit_semantic\": \"invalid\", \"kind\": \"check-revision\", \"message\": \"--check-revision needs --stat FILE\", \"minimum\": null, \"revision\": null, \"schema_version\": 1, \"source\": null}\n",
+            .stderr = "eessi-arch-guard: --check-revision needs --stat FILE\n",
+        },
+        .{
+            .name = "check-revision json names a bad minimum",
+            .args = &.{ "--check-revision", "--stat", "rev42", "--min", "many", "--json" },
+            .code = 2,
+            .stdout = "{\"exit\": 2, \"exit_semantic\": \"invalid\", \"kind\": \"check-revision\", \"message\": \"--min needs an integer, got 'many'\", \"minimum\": null, \"revision\": null, \"schema_version\": 1, \"source\": \"stat\"}\n",
+            .stderr = "eessi-arch-guard: --min needs an integer, got 'many'\n",
+        },
+        .{
+            .name = "check-revision json names a minimum past signed 64 bits",
+            .args = &.{ "--check-revision", "--stat", "rev42", "--min", wide_count, "--json" },
+            .code = 1,
+            .stdout = "{\"exit\": 1, \"exit_semantic\": \"behind\", \"kind\": \"check-revision\", \"message\": \"behind revision 42 is older than " ++ wide_count ++ "\", \"minimum\": null, \"revision\": 42, \"schema_version\": 1, \"source\": \"stat\"}\n",
+            .stderr = behind_wide,
+        },
+        .{
+            .name = "check-revision text prints a minimum past signed 64 bits",
+            .args = &.{ "--check-revision", "--stat", "rev42", "--min", wide_count },
+            .code = 1,
+            .stdout = "",
+            .stderr = behind_wide,
+        },
+        .{
+            .name = "check-revision json names a revision past signed 64 bits",
+            .args = &.{ "--check-revision", "--stat", "rev-wide", "--json" },
+            .code = 0,
+            .stdout = "{\"exit\": 0, \"exit_semantic\": \"ok\", \"kind\": \"check-revision\", \"message\": \"revision " ++ wide_count ++ "\", \"minimum\": null, \"revision\": null, \"schema_version\": 1, \"source\": \"stat\"}\n",
+            .stderr = "",
+        },
+        .{
+            .name = "check-revision text prints a revision past signed 64 bits",
+            .args = &.{ "--check-revision", "--stat", "rev-wide" },
+            .code = 0,
+            .stdout = "revision " ++ wide_count ++ "\n",
+            .stderr = "",
+        },
+        .{
+            .name = "check-revision json keeps the largest signed count",
+            .args = &.{ "--check-revision", "--stat", "rev-signed", "--json" },
+            .code = 0,
+            .stdout = "{\"exit\": 0, \"exit_semantic\": \"ok\", \"kind\": \"check-revision\", \"message\": null, \"minimum\": null, \"revision\": " ++ signed_max ++ ", \"schema_version\": 1, \"source\": \"stat\"}\n",
+            .stderr = "",
+        },
+        .{
+            .name = "check-revision json names one past the signed count",
+            .args = &.{ "--check-revision", "--stat", "rev-past", "--json" },
+            .code = 0,
+            .stdout = "{\"exit\": 0, \"exit_semantic\": \"ok\", \"kind\": \"check-revision\", \"message\": \"revision " ++ signed_past ++ "\", \"minimum\": null, \"revision\": null, \"schema_version\": 1, \"source\": \"stat\"}\n",
+            .stderr = "",
+        },
+        .{
+            .name = "check-revision json names both counts past signed 64 bits",
+            .args = &.{ "--check-revision", "--stat", "rev-wide", "--min", wide_count, "--json" },
+            .code = 0,
+            .stdout = "{\"exit\": 0, \"exit_semantic\": \"ok\", \"kind\": \"check-revision\", \"message\": \"revision " ++ wide_count ++ " is at least " ++ wide_count ++ "\", \"minimum\": null, \"revision\": null, \"schema_version\": 1, \"source\": \"stat\"}\n",
+            .stderr = "",
+        },
+        .{
+            .name = "check-revision text prints a revision that meets a wide minimum",
+            .args = &.{ "--check-revision", "--stat", "rev-wide", "--min", wide_count },
+            .code = 0,
+            .stdout = "revision " ++ wide_count ++ "\n",
+            .stderr = "",
+        },
+        .{
+            .name = "check-revision json keeps the error when the minimum is past signed 64 bits",
+            .args = &.{ "--check-revision", "--stat", "rev-none", "--min", wide_count, "--json" },
+            .code = 2,
+            .stdout = "{\"exit\": 2, \"exit_semantic\": \"invalid\", \"kind\": \"check-revision\", \"message\": \"no revision in the stat output\", \"minimum\": null, \"revision\": null, \"schema_version\": 1, \"source\": \"stat\"}\n",
+            .stderr = "eessi-arch-guard: no revision in the stat output\n",
+        },
+        .{
+            .name = "check-revision json rejects a count past 64 bits",
+            .args = &.{ "--check-revision", "--stat", "rev-over", "--json" },
+            .code = 2,
+            .stdout = "{\"exit\": 2, \"exit_semantic\": \"invalid\", \"kind\": \"check-revision\", \"message\": \"no revision in the stat output\", \"minimum\": null, \"revision\": null, \"schema_version\": 1, \"source\": \"stat\"}\n",
+            .stderr = "eessi-arch-guard: no revision in the stat output\n",
+        },
+    };
+    for (checks) |check| {
+        const run = b.addRunArtifact(exe);
+        run.setName(check.name);
+        run.setCwd(root);
+        run.clearEnvironment();
+        run.setEnvironmentVariable("LANG", "C");
+        run.setEnvironmentVariable("LC_ALL", "C");
+        run.addArgs(check.args);
+        run.expectExitCode(check.code);
+        run.expectStdOutEqual(check.stdout);
+        run.expectStdErrEqual(check.stderr);
+        test_step.dependOn(&run.step);
+    }
 }

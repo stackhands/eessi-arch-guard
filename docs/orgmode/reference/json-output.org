@@ -5,10 +5,9 @@
 * Machine-readable command output
 
 The guard already speaks JSON on stdin and stdout in =--restore= helper mode.
-Opt-in =--json= on a normal decision run prints one line of JSON on stdout with
-the decision summary instead of Slurm prolog lines or shell =export= / =unset=
-lines. Warnings, the reload message with =--shell=, and verbose detail stay on
-stderr as without the option. The binary prints the document the schema files describe.
+Opt-in =--json= on a normal decision run prints one line of JSON on stdout with the decision summary instead of Slurm prolog lines or shell =export= / =unset= lines.
+Warnings, the reload message with =--shell=, and verbose detail stay on stderr as without the option.
+The binary prints the document the schema files describe.
 
 ** JSON Schema files
 
@@ -19,53 +18,84 @@ Draft 2020-12 schemas live beside this page:
 | =--json= on a decision run | =json/decision.schema.json= | One object; =reload_needed= and =exit_semantic= summarise the outcome |
 | =--dry-run --json= | =json/dry-run.schema.json= | One object; includes diagnostic fields alongside the decision summary |
 | =--check-submit --json= | =json/check-submit.schema.json= | One object; =kind= is =check-submit= and =exit_semantic= is =ok=, =missing=, or =invalid= |
+| =--check-mount --json= | =json/check-mount.schema.json= | One object; =kind= is =check-mount= and =exit_semantic= is =ok=, =failed=, or =invalid= |
+| =--check-revision --json= | =json/check-revision.schema.json= | One object; =kind= is =check-revision= and =exit_semantic= is =ok=, =behind=, or =invalid= |
 | =--restore= reply on stdout | =json/restore-reply.schema.json= | The helper's response object |
 
 ** Exit codes with =--json= on stdout
 
 Invalid arguments are not accepted: unknown flags are skipped, as without JSON.
-=--help=, =--version= and =--restore= run before the decision and do not honour
-=--json=.
+=--help=, =--version= and =--restore= run before the decision and do not honour =--json=.
 
-When a chained prolog exits non-zero, stdout holds its prolog output only; no
-decision JSON is written.
+When a chained prolog exits non-zero, stdout holds its prolog output only; no decision JSON is written.
 
 | Situation | JSON on stdout | Exit | =exit_semantic= in JSON when printed |
 |-----------+----------------+------+--------------------------------------|
 | Decision finished (any kind) | Yes, one line | =0=, or =78= with =--strict= on =failed= | =ok= or =strict-failure= |
 | =--check-submit --json= | Yes, one line | =0=, =1= (missing modules), or =2= (invalid input or tool error) | =ok=, =missing=, or =invalid= |
+| =--check-mount --json= | Yes, one line | =0=, =1= (mount or module order), or =2= (usage or read error) | =ok=, =failed=, or =invalid= |
+| =--check-revision --json= | Yes, one line | =0=, =1= (older than =--min=), or =2= (usage or read error) | =ok=, =behind=, or =invalid= |
 | Chained prolog failed | No | Chained status =N= | — |
 | =--restore= could not answer | Helper JSON (not a decision document) | =1= | — |
 | =-h=, =--version= | Usage or version text | =0= | — |
 
 The =exit= field in the decision document is the status the process returns.
-With =--strict=, a failed decision and an unexpected exception that interrupts
-the decision both yield =78= and =strict-failure=; every other successful path
-through the decision returns =0= and =ok=.
+With =--strict=, a failed decision and an unexpected exception that interrupts the decision both yield =78= and =strict-failure=; every other successful path through the decision returns =0= and =ok=.
 
-=reload_needed= is =true= when the decision kind is =reloaded= or =failed= (a
-reload was required for this node), and =false= for =skip= and =noop=.
+=reload_needed= is =true= when the decision kind is =reloaded= or =failed= (a reload was required for this node), and =false= for =skip= and =noop=.
 
 ** Check-submit
 
 =--check-submit --json= prints one line on stdout instead of the text summary.
-The document uses the same =schema_version= 1 and the same =json.dumps= rules
-(=sort_keys=, ASCII, one trailing newline) as a decision document.
+The document uses the same =schema_version= 1 and the same =json.dumps= rules (=sort_keys=, ASCII, one trailing newline) as a decision document.
 =kind= is =check-submit=.
 =partition=, =constraint=, and =target= are strings or null.
-=loaded= is the number of application modules compared, or null when the check
-stops before that count exists.
+=loaded= is the number of application modules compared, or null when the check stops before that count exists.
 =missing= is the list of loaded application modules absent from the target.
-=message= is the success sentence or the invalid-input reason, and null when
-=missing= carries the result.
+=message= is the success sentence or the invalid-input reason, and null when =missing= carries the result.
 Absence lines and invalid-input lines stay on stderr.
 =--help=, =--version=, and =--restore= still ignore =--json=.
+
+** Check-mount
+
+=--check-mount --json= prints one line on stdout instead of the text report.
+The document uses the same =schema_version= 1 and the same =json.dumps= rules as a decision document.
+=kind= is =check-mount=.
+=exit= is the process status, and =exit_semantic= is =ok=, =failed=, or =invalid=.
+=repo= is the repository path.
+=mount= is =cvmfs=, =other=, =absent=, or =device-mismatch=, and null when the mount table was not read.
+=fstype= is the cvmfs kind, or the type of the holding mount, and null when there is no mount.
+=order= is =site_first=, =eessi_first=, =site_missing=, =eessi_missing=, =both_missing=, or =same=.
+=order= is null on a usage error, a read error, or a device mismatch.
+A device mismatch stops before the module paths are ordered.
+=site= and =eessi= are the normalized module directories, or null when a path was not given.
+On a usage error, a given path is normalized as given, so =eessi= can be =/cvmfs/.../zen4= without =/modules/all=.
+=message= is null when the mount result is in =mount=.
+On a usage or read error, =message= is the sentence from stderr without the =eessi-arch-guard:= prefix.
+That error stays on stderr.
+
+** Check-revision
+
+=--check-revision --json= prints one line on stdout instead of =revision N=.
+The document uses the same =schema_version= 1 and the same =json.dumps= rules as a decision document.
+=kind= is =check-revision=.
+=exit= is the process status, and =exit_semantic= is =ok=, =behind=, or =invalid=.
+=source= is =stat= or =xattr=, and null when neither =--stat= nor =--repo= was given.
+=revision= is the catalog revision, or null when none was read.
+=minimum= is =--min=, or null when it was omitted or invalid.
+=message= is null when those fields carry the result.
+On a usage or read error, =message= is the sentence from stderr without the =eessi-arch-guard:= prefix.
+That error stays on stderr.
+The behind sentence stays on stderr when the revision is older than =--min=.
+A revision or minimum past the largest signed 64-bit integer is null.
+=message= writes the decimal sentence.
+When the revision meets a minimum and both counts are past that limit, the sentence names both.
+A usage or read error keeps its own sentence.
 
 ** Dry-run
 
 =--dry-run --json= prints one line described by =json/dry-run.schema.json=.
-It keeps the decision keys of =json/decision.schema.json= and adds diagnostic
-groups for config, chain, syslog, job, and cache state.
+It keeps the decision keys of =json/decision.schema.json= and adds diagnostic groups for config, chain, syslog, job, and cache state.
 
 ** See also
 
