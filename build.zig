@@ -110,6 +110,7 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "Run the Zig unit tests and the mount and revision checks");
     test_step.dependOn(&b.addRunArtifact(unit).step);
     addCheckJson(b, exe, test_step);
+    addHelpQuote(b, target, optimize, exe, test_step);
 
     // The Python test suite against this binary, run in the build root:
     // -s tests is relative, and zig build may be started in a subdirectory.
@@ -331,4 +332,27 @@ fn addCheckJson(b: *std.Build, exe: *std.Build.Step.Compile, test_step: *std.Bui
         run.expectStdErrEqual(check.stderr);
         test_step.dependOn(&run.step);
     }
+}
+
+fn addHelpQuote(
+    b: *std.Build,
+    target: std.Build.ResolvedTarget,
+    optimize: std.builtin.Optimize,
+    exe: *std.Build.Step.Compile,
+    test_step: *std.Build.Step,
+) void {
+    const mod = b.createModule(.{
+        .root_source_file = b.path("zig/quote_check.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    const checker = b.addExecutable(.{ .name = "quote-check", .root_module = mod });
+    const run = b.addRunArtifact(checker);
+    run.setName("help page quotes the command text");
+    run.addArtifactArg(exe);
+    run.addFileArg(b.path("docs/orgmode/reference/cli.org"));
+    run.addFileArg(b.path("tests/golden/cli-output.txt"));
+    run.addFileArg(b.path("share/cvmfsrev.py"));
+    run.expectExitCode(0);
+    test_step.dependOn(&run.step);
 }
