@@ -33,3 +33,49 @@ One `lean --version` run in that directory finishes before the other Lean checks
 That run must report Lean 4.34.1.
 Each broken Lean file must say that its claim is false.
 Each broken Temporal Logic of Actions config must name the invariant it violates.
+
+`formal/EnvRuleLine.lean` covers `applyEnvRules` in `zig/main.zig` and `render` in `zig/envmap.zig`.
+A prolog export of 4094 bytes, newline included, is kept.
+A prolog export of 4095 bytes is left out.
+An unset line uses the same two bounds.
+An earlier published length stays when a later length is left out.
+The Temporal Logic of Actions model `formal/EnvRuleLine.tla` covers the same two functions.
+
+Max stands for the Slurm 17.11 read of 4094 bytes.
+`formal/EnvRuleLine.cfg` sets Max to 4.
+The queue is the lengths 1, Max, and Max + 1.
+Lean uses 4094 itself.
+A length equal to the limit is kept.
+`zig build formal` runs that config.
+The same step runs Lean in `formal/`, so `formal/lean-toolchain` selects Lean 4.34.1.
+One `lean --version` run finishes before any Lean file is checked.
+
+`formal/EnvRuleLine-broken-exact.cfg` sets `RefuseAtLimit = TRUE`.
+A length equal to Max is left out.
+The model checker reports a violation of `ExactKept`.
+`OverSkipped` and `EarlierStays` hold on that run.
+The published queue is the length 1.
+
+`formal/EnvRuleLine-broken-over.cfg` sets `AcceptOver = TRUE`.
+The length Max + 1 is published.
+The model checker reports a violation of `OverSkipped`.
+`ExactKept` and `EarlierStays` hold on that run.
+The published queue is 1, Max, and Max + 1.
+
+`formal/EnvRuleLine-broken-earlier.cfg` sets `DropEarlier = TRUE`.
+The length Max + 1 clears the earlier length 1 and is not itself published.
+The model checker reports a violation of `EarlierStays`.
+`ExactKept` and `OverSkipped` hold on that run.
+The published queue is Max.
+
+`formal/broken/ExactKept.lean` claims the 4094-byte export is refused.
+Lean rejects that claim.
+`formal/broken/OverSkipped.lean` claims the 4095-byte export fits.
+Lean rejects that claim.
+`formal/broken/EarlierStays.lean` claims the earlier length is dropped.
+Lean rejects that claim.
+`formal/broken/ExactUnset.lean` claims the 4094-byte unset is refused.
+Lean rejects that claim.
+`formal/broken/OverUnset.lean` claims the 4095-byte unset fits.
+Lean rejects that claim.
+The `formal` build step requires each broken variant to fail on its intended property.

@@ -806,7 +806,10 @@ pub fn parseEnvRules(arena: Allocator, blob: []const u8) Allocator.Error![]const
 /// Apply hardware-keyed `[[env]]` site config rules to a successful `.reloaded`
 /// or `.noop` guard outcome. Rules are applied in config order and validate
 /// variable names and values against the guard's emission safety rules.
-pub fn applyEnvRules(arena: Allocator, rules: []const EnvRule, outcome: *guard.Outcome, env: envmap.Map, shell: bool) Allocator.Error!void {
+/// When `bound_prolog` is set, a set or unset whose prolog line is longer than `text.prolog_line_max` bytes, newline included, is skipped.
+/// Slurm 17.11 reads that many bytes of a TaskProlog line.
+/// A line of that length is kept.
+pub fn applyEnvRules(arena: Allocator, rules: []const EnvRule, outcome: *guard.Outcome, env: envmap.Map, shell: bool, bound_prolog: bool) Allocator.Error!void {
     if (rules.len == 0) return;
     if (outcome.kind != .reloaded and outcome.kind != .noop) return;
 
@@ -832,6 +835,7 @@ pub fn applyEnvRules(arena: Allocator, rules: []const EnvRule, outcome: *guard.O
         }
         for (rule.unsets) |name| {
             if (!text.envName(name) or text.neverTouch(name)) continue;
+            if (bound_prolog and !text.prologUnsetFits(name)) continue;
             if (outcome.changes.contains(name) or env.contains(name)) {
                 try outcome.changes.put(arena, name, null);
             }
@@ -839,6 +843,7 @@ pub fn applyEnvRules(arena: Allocator, rules: []const EnvRule, outcome: *guard.O
         for (rule.sets) |item| {
             if (!text.envName(item.name) or text.neverTouch(item.name)) continue;
             if (!text.valueEmitOk(item.value, shell)) continue;
+            if (bound_prolog and !text.prologExportFits(item.name, item.value)) continue;
             if (outcome.changes.get(item.name)) |existing| {
                 if (existing != null and std.mem.eql(u8, existing.?, item.value)) continue;
                 try outcome.changes.put(arena, item.name, item.value);
@@ -2015,7 +2020,7 @@ fn realMain(arena: Allocator, argv0: []const u8, argv: []const []const u8, envp:
         }
         return code;
     };
-    applyEnvRules(arena, cfg.env_rules, &outcome, env, args.shell) catch oom();
+    applyEnvRules(arena, cfg.env_rules, &outcome, env, args.shell, !args.shell and !args.json) catch oom();
     const announce = !args.shell and std.mem.eql(u8, env.get("SLURM_LOCALID") orelse "0", "0");
     var body: []u8 = &.{};
     if (!args.json) {
@@ -2140,11 +2145,66 @@ test "parseEnvRules and applyEnvRules match CPU and accel globs safely" {
     try env.put(a, "OMPI_MCA_btl_openib_allow_ib", "1");
 
     var out: guard.Outcome = .{ .kind = .noop };
-    try applyEnvRules(a, rules, &out, env, false);
+    try applyEnvRules(a, rules, &out, env, false, true);
     try std.testing.expectEqualStrings("rc,sm,self", out.changes.get("UCX_TLS").?.?);
     try std.testing.expectEqualStrings("PIX", out.changes.get("NCCL_NET_GDR_LEVEL").?.?);
     try std.testing.expect(out.changes.get("OMPI_MCA_btl_openib_allow_ib").? == null);
     try std.testing.expect(!out.changes.contains("SLURM_JOB_ID"));
+}
+
+test "a prolog rule line past the Slurm read is skipped and an earlier rule stays" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+
+    const export_exact_n = text.prolog_line_max - ("export ".len + "V".len + 1 + 1);
+    const exact = try a.alloc(u8, export_exact_n);
+    @memset(exact, 'x');
+    const over = try a.alloc(u8, export_exact_n + 1);
+    @memset(over, 'y');
+    const sub_over = try a.alloc(u8, export_exact_n + 1);
+    @memset(sub_over, 's');
+    const long_unset = try a.alloc(u8, text.prolog_line_max - ("unset ".len + 1) + 1);
+    long_unset[0] = 'U';
+    @memset(long_unset[1..], 'A');
+    const conf = try std.fmt.allocPrint(a, "[[env]]\ntarget = x86_64/amd/*\nset.KEEP = yes\nset.V = {s}\nset.W = {s}\nset.EESSI_SOFTWARE_SUBDIR = {s}\nunset = {s},SHORT\n", .{ exact, over, sub_over, long_unset });
+    const rules = try parseEnvRules(a, conf);
+
+    var env: envmap.Map = .empty;
+    try env.put(a, "EESSI_SOFTWARE_SUBDIR", "x86_64/amd/zen4");
+    try env.put(a, "SHORT", "1");
+    try env.put(a, "W", "short");
+    try env.put(a, long_unset, "1");
+
+    var bound: guard.Outcome = .{ .kind = .reloaded };
+    try bound.changes.put(a, "LOADEDMODULES", "EESSI/2025.06");
+    try applyEnvRules(a, rules, &bound, env, false, true);
+    try std.testing.expectEqualStrings("EESSI/2025.06", bound.changes.get("LOADEDMODULES").?.?);
+    try std.testing.expectEqualStrings("yes", bound.changes.get("KEEP").?.?);
+    try std.testing.expectEqualStrings(exact, bound.changes.get("V").?.?);
+    try std.testing.expect(!bound.changes.contains("W"));
+    try std.testing.expect(!bound.changes.contains("EESSI_SOFTWARE_SUBDIR"));
+    try std.testing.expect(bound.changes.get("SHORT").? == null);
+    try std.testing.expect(!bound.changes.contains(long_unset));
+    const body = try envmap.render(a, bound.changes, null, false, false);
+    try std.testing.expect(std.mem.find(u8, body, "export LOADEDMODULES=EESSI/2025.06\n") != null);
+    try std.testing.expect(std.mem.find(u8, body, "export KEEP=yes\n") != null);
+    try std.testing.expect(std.mem.find(u8, body, "unset SHORT\n") != null);
+    const at = std.mem.find(u8, body, "export V=").?;
+    const nl = std.mem.findScalar(u8, body[at..], '\n').?;
+    try std.testing.expectEqual(text.prolog_line_max, nl + 1);
+
+    var loose: guard.Outcome = .{ .kind = .reloaded };
+    try applyEnvRules(a, rules, &loose, env, false, false);
+    try std.testing.expectEqualStrings(over, loose.changes.get("W").?.?);
+    try std.testing.expectEqualStrings(sub_over, loose.changes.get("EESSI_SOFTWARE_SUBDIR").?.?);
+    try std.testing.expect(loose.changes.get(long_unset).? == null);
+    try std.testing.expectError(error.LineTooLong, envmap.render(a, loose.changes, null, false, false));
+    const shell = try envmap.render(a, loose.changes, null, true, false);
+    try std.testing.expect(std.mem.find(u8, shell, over) != null);
+    const doc = try jsonout.decisionView(a, loose, env, false, false, false, 0);
+    const rendered = try json.dumps(a, doc, 0, true);
+    try std.testing.expect(std.mem.find(u8, rendered, sub_over) != null);
 }
 
 test "submitTarget requires agreeing site mappings" {

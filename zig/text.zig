@@ -52,6 +52,22 @@ pub const max_module_name = 256;
 /// directive.
 pub const prolog_line_max = 4094;
 
+/// Whether `export NAME=value\n` fits in the Slurm 17.11 read of `prolog_line_max` bytes.
+/// A line of that length is kept.
+pub fn prologExportFits(name: []const u8, value: []const u8) bool {
+    const base: usize = "export ".len + 1 + 1;
+    const with_name = std.math.add(usize, base, name.len) catch return false;
+    const total = std.math.add(usize, with_name, value.len) catch return false;
+    return total <= prolog_line_max;
+}
+
+/// Whether `unset NAME\n` fits in the same read.
+/// A line of that length is kept.
+pub fn prologUnsetFits(name: []const u8) bool {
+    const total = std.math.add(usize, "unset ".len + 1, name.len) catch return false;
+    return total <= prolog_line_max;
+}
+
 fn isAlnumU(c: u8) bool {
     return std.ascii.isAlphanumeric(c) or c == '_';
 }

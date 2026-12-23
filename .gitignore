@@ -11,6 +11,7 @@ src/eessi-arch-guard.conf
 .zig-cache/
 zig-out/
 formal/*_TTrace_*
+/states/
 zig-pkg/
 
 # Documentation build (docs-plan template): generated, never committed.

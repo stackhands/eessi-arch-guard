@@ -92,6 +92,10 @@ Any line that starts with =[= ends the block; one that is not =[[env]]= starts a
   A set is left out when the variable already has that value.
 - A variable that is not a shell name (letters, digits and =_=, not starting with a digit) is skipped, as is one the guard never touches: =SLURM_*=, =BASH_FUNC_*=, and shell-internal names such as =PWD=, =OLDPWD=, =SHLVL=, =TMPDIR=, =IFS= and =BASH_ENV=.
   A value with a NUL byte is skipped, and one with a line break too unless the guard runs with =--shell=.
+  A set whose =export= line is longer than 4094 bytes with the newline included is skipped in prolog output.
+  An unset whose =unset= line is longer than that length is skipped the same way.
+  A line of 4094 bytes is kept.
+  =--shell= and =--json= keep the long value.
   A skipped line gives no message.
 
 #+begin_example

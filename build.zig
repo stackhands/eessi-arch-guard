@@ -1,4 +1,49 @@
 const std = @import("std");
+
+fn addScoutLean(b: *std.Build, step: *std.Build.Step, pin: *std.Build.Step, file: []const u8, broken: bool) void {
+    const run = b.addSystemCommand(&.{ "lean", file });
+    run.setCwd(b.path("formal"));
+    run.has_side_effects = true;
+    run.step.dependOn(pin);
+    if (broken) {
+        run.expectExitCode(1);
+        run.expectStdOutMatch("Tactic `decide` proved that the proposition");
+    }
+    step.dependOn(&run.step);
+}
+
+fn addScoutTlc(
+    b: *std.Build,
+    step: *std.Build.Step,
+    jar: []const u8,
+    model: []const u8,
+    config: []const u8,
+    metadir: []const u8,
+    exit_code: u8,
+    violation: []const u8,
+) void {
+    const run = b.addSystemCommand(&.{
+        "java",
+        "-cp",
+        jar,
+        "tlc2.TLC",
+        "-workers",
+        "1",
+        "-nowarning",
+        "-noGenerateSpecTE",
+        "-metadir",
+        metadir,
+        "-config",
+        config,
+        model,
+    });
+    run.setCwd(b.path("."));
+    run.has_side_effects = true;
+    run.expectExitCode(exit_code);
+    if (violation.len != 0) run.expectStdOutMatch(violation);
+    step.dependOn(&run.step);
+}
+
 const zon = @import("build.zig.zon");
 
 /// The static binary, stripped unless built for debugging, with the
@@ -106,6 +151,17 @@ pub fn build(b: *std.Build) void {
         run.has_side_effects = true;
         formal.dependOn(&run.step);
     }
+
+    addScoutLean(b, formal, &lean_pin.step, "EnvRuleLine.lean", false);
+    addScoutLean(b, formal, &lean_pin.step, "broken/ExactKept.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/OverSkipped.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/EarlierStays.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/ExactUnset.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/OverUnset.lean", true);
+    addScoutTlc(b, formal, tla_jar, "formal/EnvRuleLine.tla", "formal/EnvRuleLine.cfg", ".zig-cache/tlc-env-rule", 0, "No error has been found.");
+    addScoutTlc(b, formal, tla_jar, "formal/EnvRuleLine.tla", "formal/EnvRuleLine-broken-exact.cfg", ".zig-cache/tlc-env-rule-exact", 12, "Invariant ExactKept is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/EnvRuleLine.tla", "formal/EnvRuleLine-broken-over.cfg", ".zig-cache/tlc-env-rule-over", 12, "Invariant OverSkipped is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/EnvRuleLine.tla", "formal/EnvRuleLine-broken-earlier.cfg", ".zig-cache/tlc-env-rule-earlier", 12, "Invariant EarlierStays is violated");
 
     const test_step = b.step("test", "Run the Zig unit tests and the mount and revision checks");
     test_step.dependOn(&b.addRunArtifact(unit).step);
