@@ -79,3 +79,55 @@ Lean rejects that claim.
 `formal/broken/OverUnset.lean` claims the 4095-byte unset fits.
 Lean rejects that claim.
 The `formal` build step requires each broken variant to fail on its intended property.
+
+`formal/CpuFlagsTail.lean` covers `readCpuFlags` in `zig/guard.zig`.
+The read keeps at most 16777216 bytes, which is 16 MiB.
+A file no longer than that cap keeps every flags line, including a last line with no newline.
+A read that goes past the cap drops the bytes after the last newline.
+A flags line that ends on a newline at the cap is kept.
+Past the cap, a flags line cut before its newline is left out.
+The Temporal Logic of Actions model `formal/CpuFlagsTail.tla` covers the same function.
+
+Max stands for the 16 MiB cap.
+`formal/CpuFlagsTail.cfg` sets Max to 4.
+The cut file is one byte longer than Max, and its second flags line is the truncated tail.
+The exact file is Max bytes and its last line has no newline.
+The read step keeps at most Max bytes and records whether another byte follows the cap.
+The safe config finds 5 distinct states.
+Lean uses 16777216 itself for the cap, and the same trim on a four-byte sample.
+`zig build formal` runs this config with the prolog-line config.
+The same step runs Lean in `formal/`, so `formal/lean-toolchain` selects Lean 4.34.1.
+
+`formal/CpuFlagsTail-broken-tail.cfg` sets `KeepCutTail = TRUE`.
+The truncated tail is parsed.
+The model checker reports a violation of `TailDropped`.
+`CompleteKept` and `ExactKept` hold on that run.
+The parsed lines are the complete line, the tail, and the exact file.
+
+`formal/CpuFlagsTail-broken-complete.cfg` sets `DropComplete = TRUE`.
+The complete line ahead of the cut is left out.
+The model checker reports a violation of `CompleteKept`.
+`TailDropped` and `ExactKept` hold on that run.
+The parsed line is the exact file.
+
+`formal/CpuFlagsTail-broken-exact.cfg` sets `TreatExactAsCut = TRUE`.
+The file that ends at Max is treated as a cut tail.
+The model checker reports a violation of `ExactKept`.
+`TailDropped` and `CompleteKept` hold on that run.
+The parsed line is the complete line.
+
+`formal/broken/FlagTailDropped.lean` claims the cut tail byte is kept.
+Lean rejects that claim.
+`formal/broken/FlagCompleteKept.lean` claims the complete line is dropped.
+Lean rejects that claim.
+`formal/broken/FlagExactKept.lean` claims the file that ends at the cap loses its flags line.
+Lean rejects that claim.
+`formal/broken/CpuinfoReadMax.lean` claims the read keeps 16777215 bytes.
+Lean rejects that claim.
+`formal/broken/NewlineAtCap.lean` claims a flags line that ends on a newline at the cap is dropped.
+Lean rejects that claim.
+`formal/broken/CutWithoutNewline.lean` claims a cut read with no newline keeps its bytes.
+Lean rejects that claim.
+`formal/broken/ShortFile.lean` claims a short file is dropped.
+Lean rejects that claim.
+The `formal` build step requires each broken variant to fail on its intended property.

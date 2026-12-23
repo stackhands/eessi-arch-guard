@@ -449,7 +449,15 @@ fn parseCpuLine(arena: Allocator, stdout: []const u8) Allocator.Error!?[]const [
     return parts.items;
 }
 
-/// read_cpu_flags: the flags every `flags:` line of a cpuinfo file shares.
+fn completeCpuinfo(data: []const u8, saw_past_cap: bool) []const u8 {
+    if (!saw_past_cap or data.len == 0 or data[data.len - 1] == '\n') return data;
+    const nl = std.mem.lastIndexOfScalar(u8, data, '\n') orelse return data[0..0];
+    return data[0 .. nl + 1];
+}
+
+/// read_cpu_flags: the flags every complete `flags:` line of a cpuinfo file shares.
+/// The read keeps at most 16 MiB.
+/// A line the cap cuts is left out.
 pub fn readCpuFlags(arena: Allocator, path: []const u8) []const []const u8 {
     if (path.len == 0) return &.{};
     const fd = sys.openat(fsx.cwd, path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true, .NOFOLLOW = true }, 0) catch return &.{};
@@ -459,13 +467,26 @@ pub fn readCpuFlags(arena: Allocator, path: []const u8) []const []const u8 {
     if (st.uid != sys.getuid() and st.uid != 0) return &.{};
     var data: std.ArrayList(u8) = .empty;
     var buf: [64 * 1024]u8 = undefined;
+    var saw_past_cap = false;
     while (data.items.len < cpuinfo_read_max) {
         const n = sys.read(fd, &buf) catch return &.{};
         if (n == 0) break;
-        data.appendSlice(arena, buf[0..@min(n, cpuinfo_read_max - data.items.len)]) catch return &.{};
+        const room = cpuinfo_read_max - data.items.len;
+        const take = @min(n, room);
+        data.appendSlice(arena, buf[0..take]) catch return &.{};
+        if (n > room) {
+            saw_past_cap = true;
+            break;
+        }
     }
+    if (!saw_past_cap and data.items.len == cpuinfo_read_max) {
+        var probe: [1]u8 = undefined;
+        const extra = sys.read(fd, &probe) catch return &.{};
+        if (extra != 0) saw_past_cap = true;
+    }
+    const body = completeCpuinfo(data.items, saw_past_cap);
     var common_set: ?std.StringArrayHashMapUnmanaged(void) = null;
-    var it = std.mem.splitScalar(u8, data.items, '\n');
+    var it = std.mem.splitScalar(u8, body, '\n');
     while (it.next()) |line| {
         var i: usize = foldedWord(line, "flags") orelse continue;
         while (i < line.len and (line[i] == ' ' or line[i] == '\t')) i += 1;
@@ -2957,6 +2978,84 @@ test "readCpuFlags rejects a FIFO with buffered cpuinfo" {
     try sys.writeAll(writer, "flags : avx2 waitpkg\n");
     sys.close(writer);
     try std.testing.expectEqual(@as(usize, 0), readCpuFlags(a, path).len);
+}
+
+fn writeReg(path: []const u8, data: []const u8) !void {
+    const fd = try sys.openat(fsx.cwd, path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o600);
+    defer sys.close(fd);
+    try sys.writeAll(fd, data);
+}
+
+test "a capped cpuinfo read drops a cut tail and keeps a whole line" {
+    try std.testing.expectEqualStrings("flags : avx2\n", completeCpuinfo("flags : avx2\nflags : wai", true));
+    try std.testing.expectEqualStrings("flags : avx2", completeCpuinfo("flags : avx2", false));
+    try std.testing.expectEqualStrings("flags : avx2\n", completeCpuinfo("flags : avx2\n", true));
+    try std.testing.expectEqualStrings("", completeCpuinfo("flags : wai", true));
+    try std.testing.expectEqualStrings("", completeCpuinfo("", true));
+}
+
+test "readCpuFlags drops a flags line the 16 MiB cap cuts and keeps a whole line" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const base = try @import("scratch_test.zig").alloc(a, "eag-flags-cap");
+    var zb: [sys.path_max:0]u8 = undefined;
+    _ = linux.mkdirat(fsx.cwd, (try sys.z(&zb, base)).ptr, 0o700);
+    defer fsx.deleteTree(a, fsx.cwd, base) catch {};
+
+    const whole = try std.fmt.allocPrint(a, "{s}/whole", .{base});
+    try writeReg(whole, "flags : avx2 waitpkg\nflags : avx2");
+    const whole_flags = readCpuFlags(a, whole);
+    try std.testing.expect(text.inList(whole_flags, "avx2"));
+    try std.testing.expect(!text.inList(whole_flags, "waitpkg"));
+
+    const exact_path = try std.fmt.allocPrint(a, "{s}/exact", .{base});
+    const exact = try std.testing.allocator.alloc(u8, cpuinfo_read_max);
+    defer std.testing.allocator.free(exact);
+    @memset(exact, ' ');
+    const exact_line = "flags : waitpkg";
+    @memcpy(exact[0..exact_line.len], exact_line);
+    try writeReg(exact_path, exact);
+    try std.testing.expect(text.inList(readCpuFlags(a, exact_path), "waitpkg"));
+
+    const edge_extra = "flags : waitpkg\n";
+    const edge_path = try std.fmt.allocPrint(a, "{s}/edge", .{base});
+    const edge = try std.testing.allocator.alloc(u8, cpuinfo_read_max + edge_extra.len);
+    defer std.testing.allocator.free(edge);
+    @memset(edge, 'b');
+    const kept = "\nflags : avx2 fma\n";
+    @memcpy(edge[cpuinfo_read_max - kept.len .. cpuinfo_read_max], kept);
+    @memcpy(edge[cpuinfo_read_max..], edge_extra);
+    try writeReg(edge_path, edge);
+    const edge_flags = readCpuFlags(a, edge_path);
+    try std.testing.expect(text.inList(edge_flags, "avx2"));
+    try std.testing.expect(text.inList(edge_flags, "fma"));
+    try std.testing.expect(!text.inList(edge_flags, "waitpkg"));
+
+    const cut_path = try std.fmt.allocPrint(a, "{s}/cut", .{base});
+    const cut = try std.testing.allocator.alloc(u8, cpuinfo_read_max + 6);
+    defer std.testing.allocator.free(cut);
+    @memset(cut, 'a');
+    const first = "flags : avx2 fma\n";
+    const second = "flags : waitpkg ";
+    @memcpy(cut[0..first.len], first);
+    @memcpy(cut[first.len..][0..second.len], second);
+    @memcpy(cut[cpuinfo_read_max..], "\nzzzz\n");
+    try writeReg(cut_path, cut);
+    const cut_flags = readCpuFlags(a, cut_path);
+    try std.testing.expect(text.inList(cut_flags, "avx2"));
+    try std.testing.expect(text.inList(cut_flags, "fma"));
+    try std.testing.expect(!text.inList(cut_flags, "waitpkg"));
+
+    const only_path = try std.fmt.allocPrint(a, "{s}/only", .{base});
+    const only = try std.testing.allocator.alloc(u8, cpuinfo_read_max + 4);
+    defer std.testing.allocator.free(only);
+    @memset(only, 'a');
+    const head = "flags : waitpkg ";
+    @memcpy(only[0..head.len], head);
+    @memcpy(only[cpuinfo_read_max..], "zz\n\n");
+    try writeReg(only_path, only);
+    try std.testing.expectEqual(@as(usize, 0), readCpuFlags(a, only_path).len);
 }
 
 test "cpuinfo words fold the long s to an s as a Python regular expression does" {

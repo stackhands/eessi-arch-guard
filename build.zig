@@ -163,6 +163,19 @@ pub fn build(b: *std.Build) void {
     addScoutTlc(b, formal, tla_jar, "formal/EnvRuleLine.tla", "formal/EnvRuleLine-broken-over.cfg", ".zig-cache/tlc-env-rule-over", 12, "Invariant OverSkipped is violated");
     addScoutTlc(b, formal, tla_jar, "formal/EnvRuleLine.tla", "formal/EnvRuleLine-broken-earlier.cfg", ".zig-cache/tlc-env-rule-earlier", 12, "Invariant EarlierStays is violated");
 
+    addScoutLean(b, formal, &lean_pin.step, "CpuFlagsTail.lean", false);
+    addScoutLean(b, formal, &lean_pin.step, "broken/FlagTailDropped.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/FlagCompleteKept.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/FlagExactKept.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/CpuinfoReadMax.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/NewlineAtCap.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/CutWithoutNewline.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/ShortFile.lean", true);
+    addScoutTlc(b, formal, tla_jar, "formal/CpuFlagsTail.tla", "formal/CpuFlagsTail.cfg", ".zig-cache/tlc-cpu-flags", 0, "No error has been found.");
+    addScoutTlc(b, formal, tla_jar, "formal/CpuFlagsTail.tla", "formal/CpuFlagsTail-broken-tail.cfg", ".zig-cache/tlc-cpu-flags-tail", 12, "Invariant TailDropped is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/CpuFlagsTail.tla", "formal/CpuFlagsTail-broken-complete.cfg", ".zig-cache/tlc-cpu-flags-complete", 12, "Invariant CompleteKept is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/CpuFlagsTail.tla", "formal/CpuFlagsTail-broken-exact.cfg", ".zig-cache/tlc-cpu-flags-exact", 12, "Invariant ExactKept is violated");
+
     const test_step = b.step("test", "Run the Zig unit tests and the mount and revision checks");
     test_step.dependOn(&b.addRunArtifact(unit).step);
     addCheckJson(b, exe, test_step);

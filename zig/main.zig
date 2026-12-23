@@ -2079,6 +2079,7 @@ test {
     _ = @import("syslog_pen_test.zig");
     _ = @import("cpuscope_test.zig");
     _ = @import("policy_test.zig");
+    _ = @import("measure_test.zig");
 }
 
 test "parseArgs" {
