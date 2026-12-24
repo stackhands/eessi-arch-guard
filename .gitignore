@@ -28,3 +28,6 @@ src/eessi_arch_guard/bin/
 
 # Compiled launcher extension, built in place for the checkout tests.
 src/eessi_arch_guard/*.so
+
+# Static manual badges
+!docs/source/_static/badges/*-badge.svg
