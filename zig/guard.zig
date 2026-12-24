@@ -361,11 +361,24 @@ fn runExe(c: *Ctx, exe: []const u8, argv: []const []const u8, envp: proc.Envp, i
     return .{ .code = r.term.code(), .stdout = r.stdout, .stderr = r.stderr };
 }
 
-fn runBash(c: *Ctx, args: []const []const u8, env: Map, why: *[]const u8) RunError!Ran {
+fn executableFile(path: []const u8) bool {
+    var zb: [sys.path_max:0]u8 = undefined;
+    const z = sys.z(&zb, path) catch return false;
+    return linux.errno(linux.faccessat(linux.AT.FDCWD, z.ptr, linux.X_OK, 0)) == .SUCCESS;
+}
+
+/// EESSI's own eessi_archdetect.sh stays an external Bash program.
+/// An executable file is executed as itself, so the kernel follows its interpreter.
+/// A file this user may not execute is handed to `bash --noprofile --norc --`.
+fn runArchdetect(c: *Ctx, args: []const []const u8, env: Map, why: *[]const u8) RunError!Ran {
+    const stripped = envmap.stripStartup(c.arena, env) catch return error.Unexpected;
+    const script = args[0];
+    if (executableFile(script)) {
+        return runCaptured(c, args, stripped, null, c.limit != null, why);
+    }
     var argv: std.ArrayList([]const u8) = .empty;
     argv.appendSlice(c.arena, &.{ "bash", "--noprofile", "--norc", "--" }) catch return error.Unexpected;
     argv.appendSlice(c.arena, args) catch return error.Unexpected;
-    const stripped = envmap.stripStartup(c.arena, env) catch return error.Unexpected;
     return runCaptured(c, argv.items, stripped, null, c.limit != null, why);
 }
 
@@ -1417,7 +1430,7 @@ pub fn probeCpu(c: *Ctx, env: Map) Stop!CpuProbe {
         detect = envmap.clone(c.arena, prepared.child) catch return .{ .status = .@"error", .err = "out of memory" };
         _ = detect.orderedRemove("EESSI_SOFTWARE_SUBDIR_OVERRIDE");
     }
-    const r = runBash(c, &.{ script, "-a", "cpupath" }, detect, &why) catch |err| switch (err) {
+    const r = runArchdetect(c, &.{ script, "-a", "cpupath" }, detect, &why) catch |err| switch (err) {
         error.Deadline, error.Terminated => |e| return e,
         else => return .{ .status = .@"error", .err = c.arena.print("could not run archdetect: {s}", .{why}) catch "could not run archdetect" },
     };
@@ -1467,7 +1480,7 @@ pub fn probeAccel(c: *Ctx, env: Map) Stop!AccelProbe {
     const script = std.fs.path.join(c.arena, &.{ init, "eessi_archdetect.sh" }) catch return .{ .status = .@"error", .err = "out of memory" };
     if (!isFile(script)) return .{ .status = .@"error", .err = "eessi_archdetect.sh is not available" };
     var why: []const u8 = "";
-    const r = runBash(c, &.{ script, "accelpath" }, env, &why) catch |err| switch (err) {
+    const r = runArchdetect(c, &.{ script, "accelpath" }, env, &why) catch |err| switch (err) {
         error.Deadline, error.Terminated => |e| return e,
         else => return .{ .status = .@"error", .err = c.arena.print("could not run archdetect: {s}", .{why}) catch "could not run archdetect" },
     };
@@ -1667,8 +1680,6 @@ fn buildRequest(c: *Ctx, out: *std.ArrayList(u8), env: Map, eessi: []const u8, m
 
 // ---- the restore helper, helper side -------------------------------------
 
-const apply_sh = "source \"$1\" >/dev/null || exit 4\nexec env -0\n";
-
 const Applied = struct { env: ?Map, err: []const u8 };
 
 /// Which call of `writePrivate` failed.
@@ -1725,64 +1736,193 @@ fn writePrivateNew(path: []const u8, data: []const u8, mode: u32) bool {
     return true;
 }
 
-fn parseEnv0(c: *Ctx, blob: []const u8) Map {
-    var m: Map = .empty;
-    var it = std.mem.splitScalar(u8, blob, 0);
-    while (it.next()) |part| {
-        const eq = std.mem.findScalar(u8, part, '=') orelse continue;
-        m.put(c.arena, part[0..eq], part[eq + 1 ..]) catch main_mod.oom();
-    }
-    return m;
-}
-
 const HelperError = error{Raise};
 
-fn sourceExports(c: *Ctx, module_env: Map, script: []const u8, raised: *[]const u8) HelperError!Applied {
-    var why: []const u8 = "";
-    const base = restoreWorkBase(c, c.env, &why) catch {
-        raised.* = why;
+/// apply_lmod: one Lmod operation through zig_common.lmod.
+/// Lmod is asked for python output, and Zig applies the environment changes.
+fn applyLmod(c: *Ctx, module_env: Map, lmod: []const u8, args: []const []const u8, raised: *[]const u8) HelperError!Applied {
+    const a = c.arena;
+    const stripped = envmap.stripStartup(a, module_env) catch return error.Raise;
+    const envp = envmap.toEnvp(a, stripped) catch {
+        raised.* = "embedded null byte";
         return error.Raise;
     };
-    const tmp = mkdtemp(c, base, &why) orelse {
-        raised.* = why;
-        return error.Raise;
+    const exe = fsx.absPath(a, lmod) catch |err| switch (err) {
+        error.OutOfMemory => main_mod.oom(),
+        else => lmod,
     };
-    defer rmtree(c, tmp);
-    const fragment = std.fs.path.join(c.arena, &.{ tmp, "fragment.sh" }) catch return error.Raise;
-    const apply = std.fs.path.join(c.arena, &.{ tmp, "apply.sh" }) catch return error.Raise;
-    var step: PrivateStep = .open;
-    writePrivate(fragment, script, 0o600, &step) catch |err| {
-        raised.* = privateFailure(c, err, fragment, step);
+    if (!std.fs.path.isAbsolute(exe)) {
+        raised.* = notFound(c, lmod);
         return error.Raise;
-    };
-    writePrivate(apply, apply_sh, 0o700, &step) catch |err| {
-        raised.* = privateFailure(c, err, apply, step);
-        return error.Raise;
-    };
-    const stripped = envmap.stripStartup(c.arena, module_env) catch return error.Raise;
-    const r = runCaptured(c, &.{ "bash", "--noprofile", "--norc", "--", apply, fragment }, stripped, null, false, &why) catch {
-        raised.* = why;
-        return error.Raise;
-    };
-    if (r.code != 0) {
-        const e = decodeReplace(c, r.stderr);
-        return .{ .env = null, .err = if (e.len > 0) e else c.arena.print("apply exited {d}", .{exitShown(r.code)}) catch "apply failed" };
     }
-    return .{ .env = parseEnv0(c, r.stdout), .err = "" };
+    const res = common.lmod.runOp(a, exe, envp, args[0], args[1..], .{
+        .stdout_limit = 64 << 20,
+        .stderr_limit = 1 << 20,
+        .timeout_ms = null,
+    }) catch |err| {
+        raised.* = pytext.osError(a, err, lmod) catch main_mod.oom();
+        return error.Raise;
+    };
+    if (res.term.code() != 0) return .{ .env = null, .err = decodeReplace(c, res.stderr) };
+    var next = envmap.clone(a, stripped) catch main_mod.oom();
+    var touch: ShlvlTouch = .keep;
+    var pwd_touched = false;
+    for (res.changes) |change| {
+        if (std.mem.eql(u8, change.name, "SHLVL")) {
+            touch = if (change.value) |value| .{ .set = value } else .clear;
+        } else if (std.mem.eql(u8, change.name, "PWD")) {
+            pwd_touched = true;
+        }
+        if (change.value) |value| {
+            next.put(a, change.name, value) catch main_mod.oom();
+        } else {
+            _ = next.orderedRemove(change.name);
+        }
+    }
+    const level = shlvlAfter(stripped.get("SHLVL"), touch);
+    next.put(a, "SHLVL", formatLevel(a, level)) catch main_mod.oom();
+    // zig_common.lmod.parsePython skips os.chdir.
+    // A PWD assignment in the fragment is the directory change this helper applies.
+    // Bash 5.2 keeps an absolute PWD whose st_dev and st_ino match `.`.
+    // A symlink path, a trailing slash, and `/./` stay.
+    // Bash 5.2.21 enters POSIX mode and binds the canonical PWD when
+    // POSIXLY_CORRECT or POSIX_PEDANTIC is set in the environment at
+    // startup, so `/x/link/` and `/x/link/./` become `/x/link`.
+    // The symlink component stays.
+    // This helper keeps the trailing slash and `/./`.
+    if (!pwd_touched and !namesWorkingDirectory(next.get("PWD"))) {
+        var cwd_buf: [sys.path_max]u8 = undefined;
+        const got = linux.getcwd(&cwd_buf, cwd_buf.len);
+        if (linux.errno(got) == .SUCCESS) {
+            const cwd = std.mem.sliceTo(@as([*:0]const u8, @ptrCast(&cwd_buf)), 0);
+            next.put(a, "PWD", a.dupe(u8, cwd) catch main_mod.oom()) catch main_mod.oom();
+        }
+    }
+    return .{ .env = next, .err = "" };
 }
 
-fn applyLmod(c: *Ctx, module_env: Map, lmod: []const u8, args: []const []const u8, raised: *[]const u8) HelperError!Applied {
-    var argv: std.ArrayList([]const u8) = .empty;
-    argv.appendSlice(c.arena, &.{ lmod, "bash" }) catch return error.Raise;
-    argv.appendSlice(c.arena, args) catch return error.Raise;
-    const stripped = envmap.stripStartup(c.arena, module_env) catch return error.Raise;
-    var why: []const u8 = "";
-    const r = runCaptured(c, argv.items, stripped, null, false, &why) catch {
-        raised.* = why;
-        return error.Raise;
+/// What the sourced fragment did to SHLVL. `keep` means the name was absent
+/// from Lmod's python output.
+const ShlvlTouch = union(enum) { keep, clear, set: []const u8 };
+
+/// SHLVL after `bash --noprofile --norc -- apply.sh`.
+/// Bash binds the level at startup, the sourced fragment may replace it, and
+/// exec adjusts it. An unreadable level counts as 0.
+fn shlvlAfter(incoming: ?[]const u8, touch: ShlvlTouch) i64 {
+    var level: ?i64 = adjustLevel(if (incoming) |raw| bashNumber(raw) else null, 1);
+    switch (touch) {
+        .keep => {},
+        .clear => level = null,
+        .set => |raw| level = bashNumber(raw),
+    }
+    return adjustLevel(level, -1);
+}
+
+/// Bash `adjust_shell_level`.
+/// The level is the low 32 bits as a signed int.
+/// `delta` is added with 32-bit wrap.
+/// A negative sum becomes 0 and a sum of 1000 or more becomes 1.
+fn adjustLevel(parsed: ?i64, delta: i32) i64 {
+    const n = parsed orelse 0;
+    const bits: i32 = @truncate(n);
+    const sum: i32 = bits +% delta;
+    if (sum < 0) return 0;
+    if (sum >= 1000) return 1;
+    return sum;
+}
+
+/// Bash keeps an absolute PWD whose stat matches stat of the working directory.
+fn namesWorkingDirectory(pwd: ?[]const u8) bool {
+    const path = pwd orelse return false;
+    if (!std.fs.path.isAbsolute(path)) return false;
+    const named = fsx.statAtCached(fsx.cwd, path, true) catch return false;
+    const here = fsx.statAtCached(fsx.cwd, ".", true) catch return false;
+    return named.dev == here.dev and named.ino == here.ino;
+}
+
+/// Bash `legal_number`: optional sign, base-10 digits, and C-locale space
+/// at the start. The trailing scan accepts only space and tab.
+/// Overflow and a trailing word are unreadable.
+fn bashNumber(raw: []const u8) ?i64 {
+    var i: usize = 0;
+    while (i < raw.len and bashSpace(raw[i])) i += 1;
+    if (i >= raw.len) return null;
+    var negative = false;
+    if (raw[i] == '+' or raw[i] == '-') {
+        negative = raw[i] == '-';
+        i += 1;
+    }
+    if (i >= raw.len or !std.ascii.isDigit(raw[i])) return null;
+    var value: i64 = 0;
+    while (i < raw.len and std.ascii.isDigit(raw[i])) {
+        const digit: i64 = raw[i] - '0';
+        if (value > @divFloor(std.math.maxInt(i64) - digit, 10)) return null;
+        value = value * 10 + digit;
+        i += 1;
+    }
+    while (i < raw.len and (raw[i] == ' ' or raw[i] == '\t')) i += 1;
+    if (i != raw.len) return null;
+    if (negative and value != 0) return -value;
+    return value;
+}
+
+fn bashSpace(ch: u8) bool {
+    return ch == ' ' or ch == '\t' or ch == '\n' or ch == '\r' or ch == 0x0b or ch == 0x0c;
+}
+
+fn formatLevel(a: Allocator, level: i64) []const u8 {
+    return std.fmt.allocPrint(a, "{d}", .{level}) catch main_mod.oom();
+}
+
+test "apply script shell level matches bash exec" {
+    const Row = struct { incoming: ?[]const u8, set: ?[]const u8, clear: bool, want: i64 };
+    const rows = [_]Row{
+        .{ .incoming = null, .set = null, .clear = false, .want = 0 },
+        .{ .incoming = "5", .set = null, .clear = false, .want = 5 },
+        .{ .incoming = "0", .set = null, .clear = false, .want = 0 },
+        .{ .incoming = "998", .set = null, .clear = false, .want = 998 },
+        .{ .incoming = "999", .set = null, .clear = false, .want = 0 },
+        .{ .incoming = "1000", .set = null, .clear = false, .want = 0 },
+        .{ .incoming = "-3", .set = null, .clear = false, .want = 0 },
+        .{ .incoming = "abc", .set = null, .clear = false, .want = 0 },
+        .{ .incoming = "", .set = null, .clear = false, .want = 0 },
+        .{ .incoming = " 5", .set = null, .clear = false, .want = 5 },
+        .{ .incoming = "5 ", .set = null, .clear = false, .want = 5 },
+        .{ .incoming = "+5", .set = null, .clear = false, .want = 5 },
+        .{ .incoming = "08", .set = null, .clear = false, .want = 8 },
+        .{ .incoming = "0005", .set = null, .clear = false, .want = 5 },
+        .{ .incoming = "5abc", .set = null, .clear = false, .want = 0 },
+        .{ .incoming = "5", .set = "7", .clear = false, .want = 6 },
+        .{ .incoming = null, .set = "7", .clear = false, .want = 6 },
+        .{ .incoming = "5", .set = "0", .clear = false, .want = 0 },
+        .{ .incoming = "5", .set = "1", .clear = false, .want = 0 },
+        .{ .incoming = "5", .set = "999", .clear = false, .want = 998 },
+        .{ .incoming = "5", .set = "998", .clear = false, .want = 997 },
+        .{ .incoming = "5", .set = "1000", .clear = false, .want = 999 },
+        .{ .incoming = "5", .set = "abc", .clear = false, .want = 0 },
+        .{ .incoming = "5", .set = "-4", .clear = false, .want = 0 },
+        .{ .incoming = "5", .set = "-0", .clear = false, .want = 0 },
+        .{ .incoming = "5", .set = "+8", .clear = false, .want = 7 },
+        .{ .incoming = "5", .set = "08", .clear = false, .want = 7 },
+        .{ .incoming = "5", .set = " 5", .clear = false, .want = 4 },
+        .{ .incoming = "5", .set = "5 ", .clear = false, .want = 4 },
+        .{ .incoming = "5", .set = "0005", .clear = false, .want = 4 },
+        .{ .incoming = "5", .set = " 08", .clear = false, .want = 7 },
+        .{ .incoming = "5", .set = null, .clear = true, .want = 0 },
+        .{ .incoming = "5", .set = "1001", .clear = false, .want = 1 },
+        .{ .incoming = "5", .set = "2147483648", .clear = false, .want = 1 },
+        .{ .incoming = "5", .set = "2147483649", .clear = false, .want = 0 },
+        .{ .incoming = "5", .set = "5\n", .clear = false, .want = 0 },
+        .{ .incoming = "5", .set = "9223372036854775807", .clear = false, .want = 0 },
+        .{ .incoming = "9223372036854775807", .set = null, .clear = false, .want = 0 },
+        .{ .incoming = "5\n", .set = null, .clear = false, .want = 0 },
+        .{ .incoming = "5\t", .set = null, .clear = false, .want = 5 },
+        .{ .incoming = "\n5", .set = null, .clear = false, .want = 5 },
     };
-    if (r.code != 0) return .{ .env = null, .err = decodeReplace(c, r.stderr) };
-    return sourceExports(c, module_env, r.stdout, raised);
+    for (rows) |row| {
+        const touch: ShlvlTouch = if (row.clear) .clear else if (row.set) |raw| .{ .set = raw } else .keep;
+        try std.testing.expectEqual(row.want, shlvlAfter(row.incoming, touch));
+    }
 }
 
 /// pinned_env: the environment for loading EESSI pinned to one CPU

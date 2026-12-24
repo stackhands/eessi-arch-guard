@@ -33,3 +33,7 @@ src/eessi_arch_guard/*.so
 
 # Static manual badges
 !docs/source/_static/badges/*-badge.svg
+
+/tests/stubs/eessi_archdetect.sh
+/tests/stubs/nvidia-smi
+/tests/fake_lmod

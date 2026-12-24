@@ -28,7 +28,28 @@ if not PROGRAM.is_file():
 
 
 STUBS = Path(__file__).resolve().parent / "stubs"
-FAKE_LMOD = Path(__file__).resolve().parent / "fake_lmod.py"
+FAKE_LMOD = Path(__file__).resolve().parent / "fake_lmod"
+
+
+def double_of(stub_name: str, installed: str) -> Path:
+    """The Zig double of a stub, from tests/stubs or from the binary's directory."""
+    local = STUBS / stub_name
+    if local.is_file():
+        return local
+    beside = PROGRAM.with_name(installed)
+    if beside.is_file():
+        return beside
+    return local
+
+
+def lmod_double() -> Path:
+    if FAKE_LMOD.is_file():
+        return FAKE_LMOD
+    beside = PROGRAM.with_name("lmod-double")
+    if beside.is_file():
+        return beside
+    return FAKE_LMOD
+
 
 CPU_MATCHES = {
     "zen2": "x86_64/amd/zen2:x86_64/generic",
@@ -57,13 +78,14 @@ class Site:
         os.mkdir(self.tmpdir, 0o700)
         os.makedirs(self.init)
         os.makedirs(self.bindir)
-        shutil.copy(STUBS / "eessi_archdetect.sh", os.path.join(self.init, "eessi_archdetect.sh"))
+        archdetect = double_of("eessi_archdetect.sh", "eessi-archdetect-double")
+        shutil.copy(archdetect, os.path.join(self.init, "eessi_archdetect.sh"))
         os.chmod(os.path.join(self.init, "eessi_archdetect.sh"), 0o755)
-        shutil.copy(STUBS / "nvidia-smi", os.path.join(self.bindir, "nvidia-smi"))
+        nvidia_smi = double_of("nvidia-smi", "nvidia-smi-double")
+        shutil.copy(nvidia_smi, os.path.join(self.bindir, "nvidia-smi"))
         os.chmod(os.path.join(self.bindir, "nvidia-smi"), 0o755)
         wrapper = os.path.join(self.bindir, "lmod")
-        with open(wrapper, "w", encoding="utf-8") as handle:
-            handle.write("#!/bin/bash\nexec /usr/bin/python3 -I %s \"$@\"\n" % FAKE_LMOD)
+        shutil.copy(lmod_double(), wrapper)
         os.chmod(wrapper, 0o755)
         self.lmod = wrapper
 

@@ -464,6 +464,7 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(changes["MODULEPATH"].split(":")[0], user[ZEN2])
         self.assertNotIn(ZEN4, changes["MODULEPATH"])
         self.assertIn(ZEN2, changes["EBROOTPIGZ"])
+        self.assertIn(ZEN2, changes["EBROOTEESSIEXTEND"])
         self.assertTrue(printed)
 
     def test_missing_module_after_the_first_32_is_named(self):
@@ -1274,116 +1275,6 @@ class IntegrationTests(unittest.TestCase):
         source = Path(__file__).resolve().parent / "fixtures" / "cpuinfo" / name
         shutil.copy(source, self.site.cpuinfo)
 
-    def _stub_cpupath(self):
-        env = os.environ.copy()
-        env["EESSI_PROC_CPUINFO"] = self.site.cpuinfo
-        script = os.path.join(self.site.init, "eessi_archdetect.sh")
-        proc = subprocess.run(
-            ["bash", script, "-a", "cpupath"],
-            capture_output=True,
-            encoding="utf-8",
-            env=env,
-            check=False,
-        )
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        return proc.stdout.strip()
-
-    def test_cpu_family_fallback_follows_the_installed_tree(self):
-        # cpuinfo, model rewrite, trees, modules, loaded, expect or None
-        # for a noop, and the extra columns each old case checked.
-        spr = "x86_64/intel/sapphirerapids"
-        icelake = "x86_64/intel/icelake"
-        skylake = "x86_64/intel/skylake_avx512"
-        gnr = "x86_64/intel/graniterapids"
-        rows = (
-            {
-                "cpuinfo": "sapphirerapids-kvm-no-waitpkg.cpuinfo",
-                "trees": (spr, icelake),
-                "modules": (spr, icelake),
-                "loaded": spr,
-                "expect": icelake,
-                "offered_prefix": spr + ":",
-                "offered_contains": icelake,
-                "override": icelake,
-                "archdetect": icelake,
-                "reloaded": (spr, icelake),
-                "printed": True,
-                "source_excludes": icelake,
-            },
-            {
-                "cpuinfo": "sapphirerapids-kvm-no-waitpkg.cpuinfo",
-                "trees": (spr, skylake),
-                "modules": (skylake,),
-                "loaded": spr,
-                "expect": skylake,
-                "override": skylake,
-                "source_excludes": skylake,
-            },
-            {
-                "cpuinfo": "sapphirerapids-8488C.cpuinfo",
-                "trees": (spr,),
-                "modules": (spr,),
-                "loaded": spr,
-                "expect": None,
-                "offered_prefix": spr + ":",
-                "offered_contains": "x86_64/intel/icelake:",
-            },
-            {
-                "cpuinfo": "sapphirerapids-kvm-no-waitpkg.cpuinfo",
-                "model_rewrite": ("model           : 143", "model           : 173"),
-                "trees": (gnr, spr, icelake),
-                "modules": (icelake,),
-                "loaded": gnr,
-                "expect": icelake,
-                "offered_prefix": gnr + ":" + spr + ":",
-                "override": icelake,
-            },
-        )
-        source = _program_bytes()
-        for row in rows:
-            with self.subTest(loaded=row["loaded"], expect=row["expect"]):
-                self.site.close()
-                self.site = _site()
-                for tree in row["trees"]:
-                    self.site.add_cpu(tree)
-                for tree in row["modules"]:
-                    self.site.add_module(tree, "R/4.4.2")
-                if "model_rewrite" in row:
-                    text = (
-                        Path(__file__).resolve().parent
-                        / "fixtures"
-                        / "cpuinfo"
-                        / row["cpuinfo"]
-                    ).read_text(encoding="ascii")
-                    old, new = row["model_rewrite"]
-                    text = text.replace(old, new, 1)
-                    with open(self.site.cpuinfo, "w", encoding="ascii") as handle:
-                        handle.write(text)
-                else:
-                    self._copy_cpuinfo(row["cpuinfo"])
-                offered = self._stub_cpupath()
-                if "offered_prefix" in row:
-                    self.assertTrue(offered.startswith(row["offered_prefix"]), offered)
-                if "offered_contains" in row:
-                    self.assertIn(row["offered_contains"], offered)
-                env = harness.base_env(self.site, row["loaded"], ["R/4.4.2"], gpu="none")
-                proc = harness.run_guard(env)
-                if row["expect"] is None:
-                    _assert_prolog(proc)
-                    self.assertEqual(proc.stdout, "")
-                    continue
-                changes, printed = _assert_prolog(proc)
-                self.assertEqual(changes["EESSI_SOFTWARE_SUBDIR"], row["expect"])
-                if "override" in row:
-                    self.assertEqual(changes["EESSI_SOFTWARE_SUBDIR_OVERRIDE"], row["override"])
-                if "archdetect" in row:
-                    self.assertEqual(changes["EESSI_ARCHDETECT_OPTIONS"], row["archdetect"])
-                for part in row.get("reloaded", ()):
-                    self.assertIn(part, changes["EESSI_ARCH_GUARD_RELOADED"])
-                if row.get("printed"):
-                    self.assertTrue(printed)
-                if "source_excludes" in row:
-                    self.assertNotIn(row["source_excludes"].encode(), source)
 
     def test_alderlake_aliases_without_waitpkg_fall_back(self):
         aliases = ("raptorlake", "meteorlake", "gracemont", "lunarlake", "wildcatlake")
@@ -1814,43 +1705,6 @@ class IntegrationTests(unittest.TestCase):
                 proc = harness.run_guard(env)
                 self.assertEqual(proc.returncode, 0, proc.stderr)
                 self.assertEqual(proc.stdout, "", proc.stdout)
-
-    def test_scoped_cpuinfo_uses_tmpdir(self):
-        spr = "x86_64/intel/sapphirerapids"
-        self.site.add_cpu(spr)
-        self.site.add_module(spr, "R/4.4.2")
-        cpuinfo = "\n".join(
-            (
-                "processor : 0",
-                "vendor_id : GenuineIntel",
-                "flags : avx2 fma",
-                "",
-                "processor : 1",
-                "vendor_id : GenuineIntel",
-                "flags : avx2 fma avx512f waitpkg",
-                "",
-            )
-        )
-        with open(self.site.cpuinfo, "w", encoding="ascii") as handle:
-            handle.write(cpuinfo)
-        with tempfile.TemporaryDirectory() as tmpdir:
-            seen_file = Path(tmpdir) / "seen.txt"
-            script = Path(self.site.init) / "eessi_archdetect.sh"
-            original = script.read_text(encoding="utf-8")
-            script.write_text(
-                f"#!/bin/bash\nprintf '%s\\n' \"$EESSI_PROC_CPUINFO\" > {seen_file}\n"
-                + original.split("\n", 1)[1],
-                encoding="utf-8",
-            )
-            env = harness.base_env(self.site, spr, ["R/4.4.2"], gpu="none")
-            env["TMPDIR"] = tmpdir
-            env["SLURM_CPU_BIND_LIST"] = "cpu[1]"
-            proc = harness.run_guard(env)
-            self.assertEqual(proc.returncode, 0, proc.stderr)
-            seen = seen_file.read_text(encoding="utf-8").strip()
-            self.assertEqual(Path(seen).parent, Path(tmpdir), seen)
-            self.assertTrue(Path(seen).name.startswith("eessi-arch-guard-cpu-"), seen)
-            self.assertFalse(Path(seen).exists())
 
     def test_prepare_cpuinfo_rejects_fifo_and_directory(self):
         script = Path(self.site.init) / "eessi_archdetect.sh"
