@@ -1219,6 +1219,18 @@ fn waitRanBound(pid: usize, stdout: std.ArrayList(u8), stderr: std.ArrayList(u8)
         _ = linux.nanosleep(&ts, null);
     }
     _ = linux.kill(@intCast(pid), .KILL);
+    // SIGKILL ends a target that the closed listener has already released.
+    // Collect it for at most one second so the case does not leave a zombie behind.
+    const killed = monoMs();
+    while (monoMs() - killed < 1_000) {
+        var status: i32 = 0;
+        const wr = linux.waitpid(@intCast(pid), &status, linux.W.NOHANG);
+        const err = linux.errno(wr);
+        if (err == .INTR) continue;
+        if (err != .SUCCESS or wr == pid) break;
+        var ts: linux.timespec = .{ .sec = 0, .nsec = 20 * 1000 * 1000 };
+        _ = linux.nanosleep(&ts, null);
+    }
     return .{ .code = 128, .stdout = stdout.items, .stderr = stderr.items, .note = "the child did not exit after the seccomp listener closed" };
 }
 
