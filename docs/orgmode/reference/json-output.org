@@ -20,6 +20,7 @@ Draft 2020-12 schemas live beside this page:
 | =--check-submit --json= | =json/check-submit.schema.json= | One object; =kind= is =check-submit= and =exit_semantic= is =ok=, =missing=, or =invalid= |
 | =--check-mount --json= | =json/check-mount.schema.json= | One object; =kind= is =check-mount= and =exit_semantic= is =ok=, =failed=, or =invalid= |
 | =--check-revision --json= | =json/check-revision.schema.json= | One object; =kind= is =check-revision= and =exit_semantic= is =ok=, =behind=, or =invalid= |
+| =--compare-config --json= | =json/compare-config.schema.json= | One object; =kind= is =compare-config= and =exit_semantic= is =ok=, =differs=, or =invalid= |
 | =--restore= reply on stdout | =json/restore-reply.schema.json= | The helper's response object |
 
 ** Exit codes with =--json= on stdout
@@ -35,6 +36,8 @@ When a chained prolog exits non-zero, stdout holds its prolog output only; no de
 | =--check-submit --json= | Yes, one line | =0=, =1= (missing modules), or =2= (invalid input or tool error) | =ok=, =missing=, or =invalid= |
 | =--check-mount --json= | Yes, one line | =0=, =1= (mount or module order), or =2= (usage or read error) | =ok=, =failed=, or =invalid= |
 | =--check-revision --json= | Yes, one line | =0=, =1= (older than =--min=), or =2= (usage or read error) | =ok=, =behind=, or =invalid= |
+| =--compare-config --json= | Yes, one line | =0= (the decisions agree), =1= (a field differs), or =2= (usage or read error) | =ok=, =differs=, or =invalid= |
+| A =SIGTERM= during =--compare-config --json= | No | =2= | — |
 | Chained prolog failed | No | Chained status =N= | — |
 | =--restore= could not answer | Helper JSON (not a decision document) | =1= | — |
 | =-h=, =--version= | Usage or version text | =0= | — |
@@ -91,6 +94,23 @@ A revision or minimum past the largest signed 64-bit integer is null.
 =message= writes the decimal sentence.
 When the revision meets a minimum and both counts are past that limit, the sentence names both.
 A usage or read error keeps its own sentence.
+
+** Compare-config
+
+=--compare-config FILE --json= prints one line described by =json/compare-config.schema.json=.
+The document uses the same =schema_version= 1 and the same =json.dumps= rules as a decision document.
+=kind= is =compare-config=.
+=diffs= lists each decision field whose value differs.
+Each entry names the field, the value under the configuration in use, and the value under =FILE=.
+An absent value is null.
+An environment variable the decision removes is the string =unset=.
+The comparison reads the stored change, so a rule that sets a variable to =unset= differs from a rule that removes it.
+=exit= is the process status, and =exit_semantic= is =ok=, =differs=, or =invalid=.
+=message= is null when =diffs= carries the result.
+On a usage or read error, =message= is the sentence from stderr without the =eessi-arch-guard:= prefix.
+That error stays on stderr.
+A symbolic link is refused, and so is a path that is not a regular file.
+An empty =diffs= array with exit 0 means the decisions agree.
 
 ** Dry-run
 

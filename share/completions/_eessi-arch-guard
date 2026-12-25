@@ -21,6 +21,7 @@ _arguments \
     '--mountinfo=[mount table to read]:file:_files' \
     '--require-input[refuse install paths that are unset]' \
     '--check-revision[report the cvmfs client revision]' \
+    '--compare-config=[compare the decision under another configuration]:file:_files' \
     '--stat=[cvmfs_config stat output]:file:_files' \
     '--min=[oldest acceptable revision]:revision:' \
     '(-h --help)'{-h,--help}'[print the usage text]' \

@@ -78,6 +78,8 @@ Five seconds after the deadline, unless the result is already being written, it 
 The five seconds leave the ordinary path the time to name the cause in =EESSI_ARCH_GUARD_FAILED=.
 The watchdog writes no syslog event, and it leaves the skip line out when the descriptor it goes to is a pipe that takes no byte.
 It does not run for =--check-submit=, =--check-mount=, =--check-revision= and =--restore=.
+With =--compare-config=, the watchdog runs, writes nothing, and exits 2.
+A =SIGTERM= during =--compare-config= writes nothing and exits 2.
 A call that not even =SIGKILL= ends, such as a request a FUSE daemon has read and never answers, holds the process until the mount answers or is aborted; nothing in the process can end it.
 
 ** What was considered and turned down

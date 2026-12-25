@@ -17,6 +17,7 @@ const jsonout = @import("jsonout.zig");
 const jsonline = @import("jsonline.zig");
 const syslog = @import("syslog.zig");
 const sitetools = @import("sitetools.zig");
+const compare = @import("compare.zig");
 
 const sys = common.sys;
 const fsx = common.fsx;
@@ -51,6 +52,7 @@ const help_text =
     \\                        [--modulepath PATH] [--mountinfo FILE] [--require-input]
     \\                        [--json]
     \\       eessi-arch-guard --check-revision --stat FILE [--min N] [--json]
+    \\       eessi-arch-guard --compare-config FILE [--json]
     \\
     \\Slurm TaskProlog: when the loaded EESSI CPU or accelerator target is not this
     \\node's, print export/unset lines for the reloaded module environment.
@@ -66,7 +68,8 @@ const help_text =
     \\--json prints one line of JSON with schema_version 1. On a decision run it
     \\replaces prolog or shell lines; with --dry-run it also carries the diagnostic
     \\keys; with --check-submit it replaces the text summary; with --check-mount
-    \\and --check-revision it replaces the text report.
+    \\and --check-revision it replaces the text report; with --compare-config it
+    \\replaces the difference list.
     \\--chain PATH runs an existing task prolog first. Slurm does not pass arguments,
     \\so a site sets this in a wrapper or in a root-owned eessi-arch-guard.conf.
     \\--timeout SEC bounds the decision. The default is 60 seconds.
@@ -75,6 +78,11 @@ const help_text =
     \\module directory precedes the EESSI one on MODULEPATH; exit 0 when both hold.
     \\--check-revision reads `cvmfs_config stat` output from --stat FILE, prints the
     \\client revision, and exits 1 when it is older than --min N.
+    \\--compare-config FILE evaluates the decision under the configuration in use
+    \\and under FILE, and prints each decision field whose value differs.
+    \\The comparison writes no cache and no state.
+    \\Exit 0 when the decisions agree, 1 when a field differs, and 2 on a usage
+    \\or read error.
     \\--restore reads a JSON restore request on stdin and writes the JSON result.
     \\-h, --help print this text. --version prints the version.
     \\
@@ -197,8 +205,8 @@ var emergency_chain: []const u8 = "";
 /// thread reads the slice only after the main thread has finished writing
 /// it.
 var emergency_chain_ready: std.atomic.Value(bool) = .init(false);
-/// check-revision and check-mount exit 1 on a crash. check-submit and
-/// restore exit 2. None of them is a prolog skip.
+/// check-revision and check-mount exit 1 on a crash. check-submit,
+/// restore and --compare-config exit 2. None of them is a prolog skip.
 var emergency_gate: bool = false;
 var emergency_gate_status: u8 = 1;
 
@@ -236,6 +244,7 @@ var watchdog_deadline_ms: std.atomic.Value(i64) = .init(std.math.maxInt(i64));
 var output_owner: std.atomic.Value(u8) = .init(owner_none);
 /// The thread id of the watchdog, 0 before it runs.
 var watchdog_tid: std.atomic.Value(i32) = .init(0);
+threadlocal var compare_read_deadline_ms: i64 = std.math.maxInt(i64);
 
 /// True when `who` is the first to take the result, or has it already.
 fn takeOutput(who: u8) bool {
@@ -270,11 +279,14 @@ fn sleepUntil(deadline: *const std.atomic.Value(i64)) void {
 /// The watchdog thread: at its deadline, unless the main thread is already
 /// writing the result, kill the command the decision runs, write the
 /// chained output and the skip line, and exit 0, or 78 with --strict, as
-/// `emergencyExit` does. Nothing here allocates or takes a lock.
+/// `emergencyExit` does. When `emergency_gate` is set it exits with
+/// `emergency_gate_status` and writes nothing, as `emergencyExit` does.
+/// Nothing here allocates or takes a lock.
 fn watchdogMain() void {
     watchdog_tid.store(linux.gettid(), .seq_cst);
     sleepUntil(&watchdog_deadline_ms);
     guard.killChild();
+    if (emergency_gate) linux.exit_group(emergency_gate_status);
     // A stuck write on the main thread must not outlive the deadline, even
     // after that thread has taken the output. The skip line is one
     // non-blocking write: a pipe with a single free byte must not stall
@@ -433,6 +445,13 @@ fn onInterrupt(_: linux.SIG) callconv(.c) void {
     emergencyExit("KeyboardInterrupt", "");
 }
 
+/// SIGTERM during `--compare-config` writes nothing and exits 2, as SIGINT
+/// does. Each evaluation puts its own SIGTERM action in place and restores
+/// this one when it returns.
+fn onCompareTerm(_: linux.SIG) callconv(.c) void {
+    emergencyExit("SIGTERM", "");
+}
+
 /// The stack the crash handlers run on: a SIGSEGV from a stack overflow
 /// has no stack left to run a handler on the thread's own.
 var crash_stack: [64 * 1024]u8 align(16) = undefined;
@@ -477,6 +496,7 @@ pub const Args = struct {
     require_input: bool = false,
     stat: ?[]const u8 = null,
     min: ?[]const u8 = null,
+    compare_config: ?[]const u8 = null,
 };
 
 const cli_spec: argparse.CommandSpec = .{
@@ -509,6 +529,7 @@ const cli_spec: argparse.CommandSpec = .{
         .{ .name = "require-input" },
         .{ .name = "stat", .kind = .optional_value },
         .{ .name = "min", .kind = .optional_value },
+        .{ .name = "compare-config", .kind = .optional_value },
     },
 };
 
@@ -546,11 +567,20 @@ pub fn parseArgs(gpa: Allocator, argv: []const []const u8) Allocator.Error!Args 
         .require_input = p.seen("require-input"),
         .stat = p.value("stat"),
         .min = p.value("min"),
+        .compare_config = p.value("compare-config"),
     };
 }
 
 fn contains(argv: []const []const u8, word: []const u8) bool {
     for (argv) |a| if (std.mem.eql(u8, a, word)) return true;
+    return false;
+}
+
+fn hasOption(argv: []const []const u8, word: []const u8) bool {
+    for (argv) |a| {
+        if (std.mem.eql(u8, a, word)) return true;
+        if (a.len > word.len and a[word.len] == '=' and std.mem.startsWith(u8, a, word)) return true;
+    }
     return false;
 }
 
@@ -1804,13 +1834,162 @@ fn checkSubmit(arena: Allocator, args: Args, env: envmap.Map, settings: ?Setting
     return finishCheckSubmit(arena, args, partition, constraint, 2, target, @intCast(loaded.len), &.{}, reason, &.{line});
 }
 
+const NamedConfig = struct {
+    config: Config = .{},
+    message: ?[]const u8 = null,
+};
+
+fn readFailure(arena: Allocator, path: []const u8, err: anyerror) []const u8 {
+    if (sys.asError(err)) |se| {
+        const detail = common.pytext.osError(arena, se, path) catch "error";
+        return arena.print("cannot read {s}: {s}", .{ path, detail }) catch "cannot read the configuration file";
+    }
+    return arena.print("cannot read {s}", .{path}) catch "cannot read the configuration file";
+}
+
+/// The file `--compare-config` names. The root-ownership rule stays on the
+/// configuration in use. This read accepts the regular file the operator
+/// named, and refuses a symlink or any other non-regular file.
+fn loadCompareFile(arena: Allocator, path: []const u8) NamedConfig {
+    compare_read_deadline_ms = watchdog_deadline_ms.load(.seq_cst);
+    if (path.len == 0 or text.hasLineBreakOrNul(path)) {
+        return .{ .message = "--compare-config needs one configuration file" };
+    }
+    var x: linux.Statx = undefined;
+    const e = lstatRaw(path, &x);
+    if (e != .SUCCESS) {
+        const detail = osErrorText(arena, e, path);
+        return .{ .message = arena.print("cannot read {s}: {s}", .{ path, detail }) catch "cannot read the configuration file" };
+    }
+    if (!x.mask.TYPE) {
+        return .{ .message = arena.print("cannot read {s}: incomplete stat", .{path}) catch "cannot read the configuration file" };
+    }
+    const fmt_bits = @as(u32, x.mode) & fsx.S.IFMT;
+    if (fmt_bits == fsx.S.IFLNK) {
+        return .{ .message = arena.print("{s} is a symlink", .{path}) catch "the configuration file is a symlink" };
+    }
+    if (fmt_bits != fsx.S.IFREG) {
+        return .{ .message = arena.print("{s} is not a regular file", .{path}) catch "the configuration file is not a regular file" };
+    }
+    const f = fsx.openRegularNoAtime(fsx.cwd, path, false) catch |err|
+        return .{ .message = readFailure(arena, path, err) };
+    defer sys.close(f.fd);
+    const blob = fsx.readAll(arena, f.fd, 1 << 20) catch |err|
+        return .{ .message = readFailure(arena, path, err) };
+    var bad: std.ArrayList([]const u8) = .empty;
+    const settings = parseConfigBytes(arena, blob, &bad) catch oom();
+    const env_rules = parseEnvRules(arena, blob) catch oom();
+    var warning: ?[]const u8 = null;
+    if (bad.items.len > 0) {
+        const shown = std.mem.join(arena, " ", bad.items) catch "";
+        warning = arena.print("eessi-arch-guard: config value kept with its original bytes: {s}", .{shown}) catch null;
+    }
+    return .{ .config = .{ .path = path, .settings = settings, .env_rules = env_rules, .warning = warning } };
+}
+
+fn outcomeForRules(
+    arena: Allocator,
+    env: envmap.Map,
+    d: guard.DryRunDecision,
+    rules: []const EnvRule,
+    shell: bool,
+    bound_prolog: bool,
+) Allocator.Error!guard.Outcome {
+    var outcome: guard.Outcome = .{
+        .kind = d.kind,
+        .detail = d.detail,
+        .message = d.message,
+    };
+    if (d.kind == .reloaded) {
+        if (d.now_cpu.len > 0) try outcome.changes.put(arena, "EESSI_SOFTWARE_SUBDIR", d.now_cpu);
+        if (d.compare_accel and !std.mem.eql(u8, d.was_accel, d.now_accel)) {
+            if (d.now_accel.len == 0)
+                try outcome.changes.put(arena, "EESSI_ACCEL_SUBDIR", null)
+            else
+                try outcome.changes.put(arena, "EESSI_ACCEL_SUBDIR", d.now_accel);
+        }
+        if (d.marker.len > 0) try outcome.changes.put(arena, "EESSI_ARCH_GUARD_RELOADED", d.marker);
+    } else if (d.kind == .failed and d.marker.len > 0) {
+        try outcome.changes.put(arena, "EESSI_ARCH_GUARD_FAILED", d.marker);
+    }
+    try applyEnvRules(arena, rules, &outcome, env, shell, bound_prolog);
+    return outcome;
+}
+
+fn evalDry(ctx: *guard.Ctx, env: envmap.Map, timeout_s: f64) error{Os}!guard.DryRunDecision {
+    return guard.limitedDryRun(ctx, env, guard.deadlineAfter(guard.nowMs(), timeout_s));
+}
+
+fn compareFail(arena: Allocator, as_json: bool, message: []const u8) u8 {
+    ownOutput();
+    const stderr_text = std.fmt.allocPrint(arena, "eessi-arch-guard: {s}\n", .{message}) catch oom();
+    cli.put(2, stderr_text);
+    if (as_json) cli.put(1, compare.renderJson(arena, &.{}, 2, message) catch oom());
+    return 2;
+}
+
+fn armCompareWatchdog(deadline_ms: i64) void {
+    if (comptime @import("builtin").is_test) {
+        setWatchdogDeadline(deadline_ms);
+        return;
+    }
+    startWatchdog(deadline_ms);
+}
+
+fn runCompare(arena: Allocator, args: Args, env: envmap.Map, argv0: []const u8, ctx: *guard.Ctx) u8 {
+    emergency_gate = true;
+    emergency_gate_status = 2;
+    const term_act: linux.Sigaction = .{ .handler = .{ .handler = onCompareTerm }, .mask = linux.sigemptyset(), .flags = 0 };
+    var prior_term: linux.Sigaction = undefined;
+    _ = linux.sigaction(.TERM, &term_act, &prior_term);
+    defer _ = linux.sigaction(.TERM, &prior_term, null);
+    const path = args.compare_config orelse return compareFail(arena, args.json, "--compare-config needs one configuration file");
+    // A stat of FILE, or of the configuration in use, does not return when
+    // that mount is stalled. The watchdog therefore starts before either
+    // read, on the command-line limit, and moves to the sum of the two
+    // configuration limits once both are known. Time counts from started_ms.
+    const started_ms = guard.nowMs();
+    armCompareWatchdog(guard.deadlineAfter(started_ms, resolveTimeout(arena, args.timeout, null).value));
+    const named = loadCompareFile(arena, path);
+    if (named.message) |message| return compareFail(arena, args.json, message);
+    const in_use = siteConfig(arena, invokedPath(arena, argv0));
+    if (in_use.warning) |w| writeMessage(arena, 2, w);
+    if (named.config.warning) |w| writeMessage(arena, 2, w);
+    const t_use = resolveTimeout(arena, args.timeout, in_use.settings);
+    const t_file = resolveTimeout(arena, args.timeout, named.config.settings);
+    if (t_use.warning) |w| writeMessage(arena, 2, w);
+    if (t_file.warning) |w| {
+        if (t_use.warning == null or !std.mem.eql(u8, t_use.warning.?, w)) writeMessage(arena, 2, w);
+    }
+    setWatchdogDeadline(guard.deadlineAfter(started_ms, t_use.value + t_file.value));
+    const left = evalDry(ctx, env, t_use.value) catch
+        return compareFail(arena, args.json, if (guard.os_failure.text.len > 0) guard.os_failure.text else "cannot evaluate the decision");
+    if (compare.terminated(left)) return 2;
+    const right = evalDry(ctx, env, t_file.value) catch
+        return compareFail(arena, args.json, if (guard.os_failure.text.len > 0) guard.os_failure.text else "cannot evaluate the decision");
+    if (compare.terminated(right)) return 2;
+    const shell = args.shell;
+    const bound = !shell and !args.json;
+    const left_o = outcomeForRules(arena, env, left, in_use.env_rules, shell, bound) catch oom();
+    const right_o = outcomeForRules(arena, env, right, named.config.env_rules, shell, bound) catch oom();
+    const diffs = compare.diffDecision(arena, left, left_o.changes, right, right_o.changes, args.strict) catch oom();
+    const status: u8 = if (diffs.len == 0) 0 else 1;
+    ownOutput();
+    if (args.json) {
+        cli.put(1, compare.renderJson(arena, diffs, status, null) catch oom());
+    } else {
+        cli.put(1, compare.renderText(arena, diffs) catch oom());
+    }
+    return status;
+}
+
 fn realMain(arena: Allocator, argv0: []const u8, argv: []const []const u8, envp: proc.Envp) u8 {
     const args = parseArgs(arena, argv) catch emergencyExit("MemoryError", "out of memory");
     emergency_strict = args.strict;
     if (args.check_revision or args.check_mount) {
         emergency_gate = true;
         emergency_gate_status = 1;
-    } else if (args.check_submit or args.restore) {
+    } else if (args.check_submit or args.restore or args.compare_config != null) {
         emergency_gate = true;
         emergency_gate_status = 2;
     }
@@ -1840,6 +2019,7 @@ fn realMain(arena: Allocator, argv0: []const u8, argv: []const []const u8, envp:
         .json = args.json,
     }, env);
     if (args.check_revision) return sitetools.runRevisionWithRepo(arena, args.stat, args.repo, args.min, args.json);
+    if (args.compare_config != null and !args.check_submit) return runCompare(arena, args, env, argv0, &ctx);
 
     // The time limit counts from here: it covers the chained prolog and
     // the decision together.
@@ -2063,7 +2243,12 @@ pub fn main(init: std.process.Init.Minimal) u8 {
     emergency_shell = contains(argv, "--shell") or contains(argv, "--dry-run");
     emergency_strict = contains(argv, "--strict");
     emergency_json_shell = contains(argv, "--shell");
-    emergency_json = contains(argv, "--json") and !contains(argv, "--dry-run") and !contains(argv, "--check-submit") and !contains(argv, "--check-mount") and !contains(argv, "--check-revision");
+    const compare_config = hasOption(argv, "--compare-config");
+    emergency_json = contains(argv, "--json") and !contains(argv, "--dry-run") and !contains(argv, "--check-submit") and !contains(argv, "--check-mount") and !contains(argv, "--check-revision") and !compare_config;
+    if (compare_config) {
+        emergency_gate = true;
+        emergency_gate_status = 2;
+    }
     installCrashHandlers();
     return realMain(arena, argv0, argv, init.environ.block.slice.ptr);
 }
@@ -2080,6 +2265,7 @@ test {
     _ = @import("cpuscope_test.zig");
     _ = @import("policy_test.zig");
     _ = @import("measure_test.zig");
+    _ = compare;
 }
 
 test "parseArgs" {
@@ -2110,6 +2296,144 @@ test "parseArgs" {
     try std.testing.expect(h.check_revision and h.json);
     try std.testing.expectEqualStrings("stat.txt", h.stat.?);
     try std.testing.expectEqualStrings("3", h.min.?);
+    const i = try parseArgs(gpa, &.{ "--compare-config", "other.conf", "--json" });
+    try std.testing.expect(i.json);
+    try std.testing.expectEqualStrings("other.conf", i.compare_config.?);
+    const j = try parseArgs(gpa, &.{"--compare-config"});
+    try std.testing.expectEqualStrings("", j.compare_config.?);
+    const k = try parseArgs(gpa, &.{"--compare-config=rules.conf"});
+    try std.testing.expectEqualStrings("rules.conf", k.compare_config.?);
+}
+
+test "loadCompareFile reads a regular file and refuses a symlink or a non-regular file" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const base = try @import("scratch_test.zig").alloc(a, "eag-compare-config");
+    var zb: [sys.path_max:0]u8 = undefined;
+    _ = linux.mkdirat(fsx.cwd, (try sys.z(&zb, base)).ptr, 0o700);
+    defer fsx.deleteTree(a, fsx.cwd, base) catch {};
+    const path = try std.fmt.allocPrint(a, "{s}/other.conf", .{base});
+    const fd = try sys.openat(fsx.cwd, path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o600);
+    try sys.writeAll(fd, "timeout = 15\n\n[[env]]\nset.UCX_TLS = rc,sm,self\n");
+    sys.close(fd);
+    const loaded = loadCompareFile(a, path);
+    try std.testing.expect(loaded.message == null);
+    try std.testing.expectEqualStrings("15", loaded.config.settings.?.get("timeout").?);
+    try std.testing.expectEqual(@as(usize, 1), loaded.config.env_rules.len);
+    try std.testing.expectEqualStrings("UCX_TLS", loaded.config.env_rules[0].sets[0].name);
+    try std.testing.expectEqualStrings("rc,sm,self", loaded.config.env_rules[0].sets[0].value);
+    const missing = loadCompareFile(a, "/nonexistent/eessi-arch-guard.conf");
+    try std.testing.expect(missing.message != null);
+    try std.testing.expect(std.mem.find(u8, missing.message.?, "cannot read") != null);
+    const directory = loadCompareFile(a, base);
+    try std.testing.expect(directory.message != null);
+    try std.testing.expect(std.mem.find(u8, directory.message.?, "not a regular file") != null);
+    const fifo = try std.fmt.allocPrint(a, "{s}/fifo.conf", .{base});
+    try std.testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.mknodat(fsx.cwd, (try sys.z(&zb, fifo)).ptr, 0o010000 | 0o600, 0)));
+    const piped = loadCompareFile(a, fifo);
+    try std.testing.expect(piped.message != null);
+    try std.testing.expect(std.mem.find(u8, piped.message.?, "not a regular file") != null);
+    const link = try std.fmt.allocPrint(a, "{s}/link.conf", .{base});
+    var ztarget: [sys.path_max:0]u8 = undefined;
+    var zlink: [sys.path_max:0]u8 = undefined;
+    try std.testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.symlinkat((try sys.z(&ztarget, path)).ptr, fsx.cwd, (try sys.z(&zlink, link)).ptr)));
+    const linked = loadCompareFile(a, link);
+    try std.testing.expect(linked.message != null);
+    try std.testing.expect(std.mem.find(u8, linked.message.?, "is a symlink") != null);
+    const blank = loadCompareFile(a, "");
+    try std.testing.expectEqualStrings("--compare-config needs one configuration file", blank.message.?);
+
+    var env: envmap.Map = .empty;
+    try env.put(a, "EESSI_SOFTWARE_SUBDIR", "x86_64/amd/zen2");
+    const d: guard.DryRunDecision = .{
+        .kind = .noop,
+        .was_cpu = "x86_64/amd/zen2",
+        .now_cpu = "x86_64/amd/zen2",
+        .detail = "target already matches this node",
+    };
+    const plain = try outcomeForRules(a, env, d, &.{}, false, true);
+    const ruled = try outcomeForRules(a, env, d, loaded.config.env_rules, false, true);
+    const diffs = try compare.diffDecision(a, d, plain.changes, d, ruled.changes, false);
+    try std.testing.expectEqual(@as(usize, 1), diffs.len);
+    try std.testing.expectEqualStrings("env.UCX_TLS", diffs[0].field);
+    try std.testing.expectEqualStrings("rc,sm,self", diffs[0].file.?);
+}
+
+test "runCompare arms the watchdog before reading FILE" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const prior_gate = emergency_gate;
+    const prior_status = emergency_gate_status;
+    const prior_deadline = watchdog_deadline_ms.load(.seq_cst);
+    const prior_owner = output_owner.load(.seq_cst);
+    const prior_read = compare_read_deadline_ms;
+    defer {
+        emergency_gate = prior_gate;
+        emergency_gate_status = prior_status;
+        watchdog_deadline_ms.store(prior_deadline, .seq_cst);
+        output_owner.store(prior_owner, .seq_cst);
+        compare_read_deadline_ms = prior_read;
+    }
+    watchdog_deadline_ms.store(std.math.maxInt(i64), .seq_cst);
+    compare_read_deadline_ms = std.math.maxInt(i64);
+    const env: envmap.Map = .empty;
+    var ctx: guard.Ctx = .{ .arena = a, .env = env, .strict = false, .self_exe = "" };
+    const before = guard.nowMs();
+    const status = runCompare(a, .{ .compare_config = "/nonexistent/eessi-arch-guard-compare.conf" }, env, "eessi-arch-guard", &ctx);
+    const after = guard.nowMs();
+    try std.testing.expectEqual(@as(u8, 2), status);
+    try std.testing.expect(compare_read_deadline_ms != std.math.maxInt(i64));
+    const low = guard.deadlineAfter(before, default_timeout) +| watchdog_grace_ms;
+    const high = guard.deadlineAfter(after, default_timeout) +| watchdog_grace_ms;
+    try std.testing.expect(compare_read_deadline_ms >= low);
+    try std.testing.expect(compare_read_deadline_ms <= high);
+    try std.testing.expectEqual(compare_read_deadline_ms, watchdog_deadline_ms.load(.seq_cst));
+}
+
+test "runCompare moves the watchdog to the sum of the two limits" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const base = try @import("scratch_test.zig").alloc(a, "eag-compare-watchdog");
+    var zb: [sys.path_max:0]u8 = undefined;
+    _ = linux.mkdirat(fsx.cwd, (try sys.z(&zb, base)).ptr, 0o700);
+    defer fsx.deleteTree(a, fsx.cwd, base) catch {};
+    const path = try std.fmt.allocPrint(a, "{s}/other.conf", .{base});
+    const fd = try sys.openat(fsx.cwd, path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o600);
+    // The file says 15. --timeout replaces timeout in both configurations, so the sum is 20.
+    try sys.writeAll(fd, "timeout = 15\n");
+    sys.close(fd);
+    const prior_gate = emergency_gate;
+    const prior_status = emergency_gate_status;
+    const prior_deadline = watchdog_deadline_ms.load(.seq_cst);
+    const prior_owner = output_owner.load(.seq_cst);
+    const prior_read = compare_read_deadline_ms;
+    defer {
+        emergency_gate = prior_gate;
+        emergency_gate_status = prior_status;
+        watchdog_deadline_ms.store(prior_deadline, .seq_cst);
+        output_owner.store(prior_owner, .seq_cst);
+        compare_read_deadline_ms = prior_read;
+    }
+    watchdog_deadline_ms.store(std.math.maxInt(i64), .seq_cst);
+    compare_read_deadline_ms = std.math.maxInt(i64);
+    const env: envmap.Map = .empty;
+    var ctx: guard.Ctx = .{ .arena = a, .env = env, .strict = false, .self_exe = "" };
+    const before = guard.nowMs();
+    const status = runCompare(a, .{ .compare_config = path, .timeout = "10" }, env, "eessi-arch-guard", &ctx);
+    const after = guard.nowMs();
+    try std.testing.expectEqual(@as(u8, 0), status);
+    const early_low = guard.deadlineAfter(before, 10) +| watchdog_grace_ms;
+    const early_high = guard.deadlineAfter(after, 10) +| watchdog_grace_ms;
+    try std.testing.expect(compare_read_deadline_ms >= early_low);
+    try std.testing.expect(compare_read_deadline_ms <= early_high);
+    const got = watchdog_deadline_ms.load(.seq_cst);
+    const sum_low = guard.deadlineAfter(before, 20) +| watchdog_grace_ms;
+    const sum_high = guard.deadlineAfter(after, 20) +| watchdog_grace_ms;
+    try std.testing.expect(got >= sum_low);
+    try std.testing.expect(got <= sum_high);
 }
 
 test "parseEnvRules and applyEnvRules match CPU and accel globs safely" {

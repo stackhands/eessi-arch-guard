@@ -11,8 +11,12 @@ const zen4 = "x86_64/amd/zen4";
 
 const Ran = struct {
     code: u8,
+    /// Signal number when the process died by a signal, otherwise 0.
+    term_sig: u8 = 0,
     stdout: []const u8,
     stderr: []const u8,
+    /// Extra text from a watched run, empty for an ordinary run.
+    note: []const u8 = "",
 };
 
 const Site = struct {
@@ -36,6 +40,9 @@ const Driver = struct {
     failures: u32 = 0,
     count: u32 = 0,
     serial: u32 = 0,
+    /// A develop binary. When set, a SIGTERM without `--compare-config` is
+    /// compared with it byte for byte.
+    baseline: ?[]const u8 = null,
 
     fn fail(d: *Driver, name: []const u8, detail: []const u8) void {
         d.failures += 1;
@@ -133,6 +140,10 @@ pub fn main(init: std.process.Init) !u8 {
         .smi = args[3],
         .lmod = args[4],
         .base = base,
+        .baseline = blk: {
+            const path = init.environ_map.get("EESSI_GUARD_BASELINE") orelse break :blk null;
+            break :blk if (path.len == 0) null else path;
+        },
     };
     try reloadThroughPythonLmod(&d);
     try executableArchdetectIgnoresBash(&d);
@@ -148,6 +159,8 @@ pub fn main(init: std.process.Init) !u8 {
     try cpuFamilyFallback(&d);
     try scopedCpuinfoUsesTmpdir(&d);
     try stubContracts(&d);
+    try compareConfigTerm(&d);
+    try compareUnsetValueAgainstRemoval(&d);
     try realLmod(&d);
     std.debug.print("{d} passed, {d} failed\n", .{ d.count, d.failures });
     return if (d.failures == 0) 0 else 1;
@@ -530,6 +543,209 @@ fn stubContracts(d: *Driver) !void {
     d.expect("the Lmod double keeps an environment byte", bytes.code == 0 and (contains(bytes.stdout, "caf\xe9") or contains(bytes.stdout, "caf\\233")), bytes.stdout);
 }
 
+// The configuration in use is read only when root owns it and group and others cannot write it.
+fn installRootConfig(d: *Driver, path: []const u8) bool {
+    const z = d.a.dupeSentinel(u8, path, 0) catch return false;
+    if (linux.errno(linux.chmod(z.ptr, 0o644)) != .SUCCESS) return false;
+    if (linux.errno(linux.chown(z.ptr, 0, 0)) != .SUCCESS) {
+        const owned = std.process.run(d.a, d.io, .{
+            .argv = &.{ "sudo", "-n", "chown", "0:0", path },
+            .stdout_limit = .limited(4096),
+            .stderr_limit = .limited(4096),
+        }) catch return false;
+        if (owned.term != .exited or owned.term.exited != 0) return false;
+    }
+    return rootConfigTrusted(d.a, path);
+}
+
+fn rootConfigTrusted(a: Allocator, path: []const u8) bool {
+    const z = a.dupeSentinel(u8, path, 0) catch return false;
+    var x: linux.Statx = undefined;
+    const mask: linux.STATX = .{ .TYPE = true, .MODE = true, .UID = true };
+    const flags = linux.AT.SYMLINK_NOFOLLOW | linux.AT.NO_AUTOMOUNT | linux.AT.STATX_DONT_SYNC;
+    if (linux.errno(linux.statx(linux.AT.FDCWD, z.ptr, flags, mask, &x)) != .SUCCESS) return false;
+    if (!x.mask.TYPE or !x.mask.MODE or !x.mask.UID) return false;
+    const fmt_bits = @as(u32, x.mode) & 0o170000;
+    if (fmt_bits != 0o100000) return false;
+    return x.uid == 0 and x.mode & 0o022 == 0;
+}
+
+fn compareUnsetValueAgainstRemoval(d: *Driver) !void {
+    if (exists(d.a, "/etc/eessi-arch-guard.conf")) {
+        std.debug.print("skip a value of unset against a removal: /etc/eessi-arch-guard.conf is already the configuration in use\n", .{});
+        return;
+    }
+    const s = try d.site();
+    var e = try d.env(s);
+    try e.put("EESSI_SOFTWARE_SUBDIR", zen2);
+    try e.put("EESSI_ACCELERATOR_TARGET_OVERRIDE", "none");
+    try e.put("ARCH_GUARD_MARK", "present");
+    const set_dir = try join(d.a, &.{ s.bindir, "set-unset" });
+    const remove_dir = try join(d.a, &.{ s.bindir, "remove" });
+    try mkdir(d.io, set_dir);
+    try mkdir(d.io, remove_dir);
+    const set_guard = try join(d.a, &.{ set_dir, "eessi-arch-guard" });
+    const remove_guard = try join(d.a, &.{ remove_dir, "eessi-arch-guard" });
+    try copyExe(d.a, d.io, d.guard, set_guard);
+    try copyExe(d.a, d.io, d.guard, remove_guard);
+    const set_conf = try join(d.a, &.{ set_dir, "eessi-arch-guard.conf" });
+    const remove_conf = try join(d.a, &.{ remove_dir, "eessi-arch-guard.conf" });
+    const set_unset = "timeout = 60\n\n[[env]]\nset.ARCH_GUARD_MARK = unset\n";
+    const remove = "timeout = 60\n\n[[env]]\nunset.ARCH_GUARD_MARK = true\n";
+    try write(d.io, set_conf, set_unset);
+    try write(d.io, remove_conf, remove);
+    if (!installRootConfig(d, set_conf) or !installRootConfig(d, remove_conf)) {
+        std.debug.print("skip a value of unset against a removal: the driver cannot install a root-owned configuration\n", .{});
+        return;
+    }
+    const forward = try run(d, &.{ set_guard, "--compare-config", remove_conf }, &e, null, null);
+    const forward_detail = std.fmt.allocPrint(d.a, "code {d}\nstdout:\n{s}\nstderr:\n{s}", .{ forward.code, forward.stdout, forward.stderr }) catch forward.stdout;
+    d.expect(
+        "a stored value of unset differs from a removal",
+        forward.code == 1 and std.mem.eql(u8, forward.stdout, "env.ARCH_GUARD_MARK: unset -> unset\n") and forward.stderr.len == 0,
+        forward_detail,
+    );
+    const backward = try run(d, &.{ remove_guard, "--compare-config", set_conf }, &e, null, null);
+    const backward_detail = std.fmt.allocPrint(d.a, "code {d}\nstdout:\n{s}\nstderr:\n{s}", .{ backward.code, backward.stdout, backward.stderr }) catch backward.stdout;
+    d.expect(
+        "a removal differs from a stored value of unset",
+        backward.code == 1 and std.mem.eql(u8, backward.stdout, "env.ARCH_GUARD_MARK: unset -> unset\n") and backward.stderr.len == 0,
+        backward_detail,
+    );
+}
+
+fn compareConfigTerm(d: *Driver) !void {
+    try compareTermEval(d, 1, false);
+    try compareTermEval(d, 1, true);
+    try compareTermEval(d, 2, false);
+    try compareTermEval(d, 2, true);
+    try compareTermOutside(d, false);
+    try compareTermOutside(d, true);
+    try compareTermPlain(d, false);
+    try compareTermPlain(d, true);
+    try compareTermPlainOutside(d);
+}
+
+/// SIGTERM while evaluation `which` of `--compare-config` is inside archdetect.
+/// The double appends one `cpupath` line and then sleeps, and a held cpupath
+/// that prints nothing is the only archdetect call of that evaluation.
+fn compareTermEval(d: *Driver, which: usize, as_json: bool) !void {
+    const s = try d.site();
+    var e = try d.env(s);
+    const conf = try join(d.a, &.{ s.root, "same.conf" });
+    try write(d.io, conf, "timeout = 60\n");
+    try e.put("EESSI_TEST_SETSID_HOLD", "5");
+    const log = try std.fmt.allocPrint(d.a, "{s}/arch-{d}-{s}.log", .{ s.root, which, if (as_json) "json" else "text" });
+    try e.put("EESSI_TEST_ARCH_LOG", log);
+    const argv: []const []const u8 = if (as_json)
+        &.{ d.guard, "--compare-config", conf, "--json" }
+    else
+        &.{ d.guard, "--compare-config", conf };
+    const ran = try runWith(d, argv, &e, null, null, log, which);
+    const body = read(d.a, d.io, log) catch "";
+    const want_log = if (which == 1) "cpupath\n" else "cpupath\ncpupath\n";
+    const name = if (which == 1 and as_json)
+        "a SIGTERM during the first --compare-config --json evaluation writes nothing and exits 2"
+    else if (which == 1)
+        "a SIGTERM during the first --compare-config evaluation writes nothing and exits 2"
+    else if (as_json)
+        "a SIGTERM during the second --compare-config --json evaluation writes nothing and exits 2"
+    else
+        "a SIGTERM during the second --compare-config evaluation writes nothing and exits 2";
+    const detail = try std.fmt.allocPrint(d.a, "code={d} sig={d} out={s} err={s} log={s}", .{ ran.code, ran.term_sig, ran.stdout, ran.stderr, body });
+    d.expect(name, ran.code == 2 and ran.term_sig == 0 and ran.stdout.len == 0 and ran.stderr.len == 0 and std.mem.eql(u8, body, want_log), detail);
+}
+
+/// SIGTERM while `--compare-config` is stating FILE, before either evaluation.
+fn compareTermOutside(d: *Driver, as_json: bool) !void {
+    const s = try d.site();
+    var e = try d.env(s);
+    const conf = try join(d.a, &.{ s.root, "same.conf" });
+    try write(d.io, conf, "timeout = 60\n");
+    const log = try std.fmt.allocPrint(d.a, "{s}/arch-out-{s}.log", .{ s.root, if (as_json) "json" else "text" });
+    try e.put("EESSI_TEST_ARCH_LOG", log);
+    try e.put("EESSI_TEST_SETSID_HOLD", "5");
+    const argv: []const []const u8 = if (as_json)
+        &.{ d.guard, "--compare-config", conf, "--json" }
+    else
+        &.{ d.guard, "--compare-config", conf };
+    const ran = runTermOnStat(d, argv, &e, conf) catch |err| {
+        d.fail(if (as_json)
+            "a SIGTERM outside both --compare-config --json evaluations writes nothing and exits 2"
+        else
+            "a SIGTERM outside both --compare-config evaluations writes nothing and exits 2", @errorName(err));
+        return;
+    };
+    const name = if (as_json)
+        "a SIGTERM outside both --compare-config --json evaluations writes nothing and exits 2"
+    else
+        "a SIGTERM outside both --compare-config evaluations writes nothing and exits 2";
+    const detail = try std.fmt.allocPrint(d.a, "code={d} sig={d} out={s} err={s} note={s} log={s}", .{ ran.code, ran.term_sig, ran.stdout, ran.stderr, ran.note, if (exists(d.a, log)) "yes" else "no" });
+    d.expect(name, ran.code == 2 and ran.term_sig == 0 and ran.stdout.len == 0 and ran.stderr.len == 0 and !exists(d.a, log), detail);
+}
+
+/// SIGTERM during a decision that is not `--compare-config`.
+fn compareTermPlain(d: *Driver, as_json: bool) !void {
+    const ran = try plainTerm(d, d.guard, as_json);
+    const name = if (as_json)
+        "a SIGTERM during a --json decision without --compare-config keeps the terminated report and exits 0"
+    else
+        "a SIGTERM during a decision without --compare-config keeps the terminated skip line and exits 0";
+    const ok = if (as_json)
+        ran.code == 0 and ran.term_sig == 0 and ran.stderr.len == 0 and contains(ran.stdout, "\"cause\": \"terminated\"") and contains(ran.stdout, "\"decision\": \"failed\"") and contains(ran.stdout, "decision was terminated")
+    else
+        std.mem.eql(u8, ran.stdout, "export EESSI_ARCH_GUARD_FAILED=" ++ zen4 ++ "->terminated\nprint eessi-arch-guard: decision was terminated; environment left as it was\n") and ran.code == 0 and ran.term_sig == 0 and ran.stderr.len == 0;
+    const detail = try std.fmt.allocPrint(d.a, "code={d} sig={d} out={s} err={s}", .{ ran.code, ran.term_sig, ran.stdout, ran.stderr });
+    d.expect(name, ok, detail);
+    if (d.baseline) |other| {
+        const old = try plainTerm(d, other, as_json);
+        const same = ran.code == old.code and ran.term_sig == old.term_sig and std.mem.eql(u8, ran.stdout, old.stdout) and std.mem.eql(u8, ran.stderr, old.stderr);
+        const cmp = try std.fmt.allocPrint(d.a, "new code={d} sig={d} out={s} err={s}; old code={d} sig={d} out={s} err={s}", .{ ran.code, ran.term_sig, ran.stdout, ran.stderr, old.code, old.term_sig, old.stdout, old.stderr });
+        d.expect(if (as_json)
+            "a SIGTERM during a --json decision without --compare-config matches the earlier bytes"
+        else
+            "a SIGTERM during a decision without --compare-config matches the earlier bytes", same, cmp);
+    }
+}
+
+fn plainTerm(d: *Driver, guard: []const u8, as_json: bool) !Ran {
+    const s = try d.site();
+    var e = try d.env(s);
+    try e.put("EESSI_TEST_SETSID_HOLD", "5");
+    const log = try std.fmt.allocPrint(d.a, "{s}/plain-{s}.log", .{ s.root, if (as_json) "json" else "text" });
+    try e.put("EESSI_TEST_ARCH_LOG", log);
+    const argv: []const []const u8 = if (as_json)
+        &.{ guard, "--json" }
+    else
+        &.{guard};
+    return runWith(d, argv, &e, null, null, log, 1);
+}
+
+/// SIGTERM before the decision's handler is installed.
+fn compareTermPlainOutside(d: *Driver) !void {
+    const ran = plainOutside(d, d.guard) catch |err| {
+        d.fail("a SIGTERM outside a decision without --compare-config still dies by SIGTERM and writes nothing", @errorName(err));
+        return;
+    };
+    const detail = try std.fmt.allocPrint(d.a, "code={d} sig={d} out={s} err={s} note={s}", .{ ran.code, ran.term_sig, ran.stdout, ran.stderr, ran.note });
+    d.expect("a SIGTERM outside a decision without --compare-config still dies by SIGTERM and writes nothing", ran.term_sig == @as(u8, @intCast(@backingInt(linux.SIG.TERM))) and ran.stdout.len == 0 and ran.stderr.len == 0, detail);
+    if (d.baseline) |other| {
+        const old = plainOutside(d, other) catch |err| {
+            d.fail("a SIGTERM outside a decision without --compare-config matches the earlier bytes", @errorName(err));
+            return;
+        };
+        const same = ran.code == old.code and ran.term_sig == old.term_sig and ran.stdout.len == old.stdout.len and ran.stderr.len == old.stderr.len and std.mem.eql(u8, ran.stdout, old.stdout) and std.mem.eql(u8, ran.stderr, old.stderr);
+        const cmp = try std.fmt.allocPrint(d.a, "new code={d} sig={d} out={s} err={s}; old code={d} sig={d} out={s} err={s}", .{ ran.code, ran.term_sig, ran.stdout, ran.stderr, old.code, old.term_sig, old.stdout, old.stderr });
+        d.expect("a SIGTERM outside a decision without --compare-config matches the earlier bytes", same, cmp);
+    }
+}
+
+fn plainOutside(d: *Driver, guard: []const u8) !Ran {
+    const s = try d.site();
+    var e = try d.env(s);
+    return runTermOnStat(d, &.{guard}, &e, null);
+}
+
 fn realLmod(d: *Driver) !void {
     const lmod = "/usr/share/lmod/lmod/libexec/lmod";
     if (!exists(d.a, lmod)) {
@@ -772,6 +988,12 @@ fn contains(hay: []const u8, needle: []const u8) bool {
 }
 
 fn run(d: *Driver, argv: []const []const u8, env: Env, stdin: ?[]const u8, fsize: ?u64) !Ran {
+    return runWith(d, argv, env, stdin, fsize, null, 0);
+}
+
+/// `run`, and when `term_when` is set, send SIGTERM once that file holds
+/// `term_lines` newlines, or after fifteen seconds.
+fn runWith(d: *Driver, argv: []const []const u8, env: Env, stdin: ?[]const u8, fsize: ?u64, term_when: ?[]const u8, term_lines: usize) !Ran {
     const a = d.a;
     var argv_z = try a.allocSentinel(?[*:0]const u8, argv.len, null);
     for (argv, 0..) |arg, i| argv_z[i] = (try a.dupeSentinel(u8, arg, 0)).ptr;
@@ -814,6 +1036,15 @@ fn run(d: *Driver, argv: []const []const u8, env: Env, stdin: ?[]const u8, fsize
     _ = linux.close(err_pipe[1]);
     if (stdin) |body| _ = linux.write(in_pipe[1], body.ptr, body.len);
     _ = linux.close(in_pipe[1]);
+    if (term_when) |marker| {
+        const need: usize = if (term_lines == 0) 1 else term_lines;
+        var waited: u32 = 0;
+        while (countNewlines(a, marker) < need and waited < 1500) : (waited += 1) {
+            const ts: linux.timespec = .{ .sec = 0, .nsec = 10 * std.time.ns_per_ms };
+            _ = linux.nanosleep(&ts, null);
+        }
+        _ = linux.kill(@intCast(pid), .TERM);
+    }
     var stdout: std.ArrayList(u8) = .empty;
     var stderr: std.ArrayList(u8) = .empty;
     var fds = [_]linux.pollfd{
@@ -850,9 +1081,312 @@ fn run(d: *Driver, argv: []const []const u8, env: Env, stdin: ?[]const u8, fsize
             }
         }
     }
+    return waitRan(pid, stdout, stderr, "");
+}
+
+fn waitRan(pid: usize, stdout: std.ArrayList(u8), stderr: std.ArrayList(u8), note: []const u8) !Ran {
     var status: i32 = 0;
-    _ = linux.waitpid(@intCast(pid), &status, 0);
+    while (true) {
+        const wr = linux.waitpid(@intCast(pid), &status, 0);
+        if (linux.errno(wr) == .INTR) continue;
+        break;
+    }
     const raw: u32 = @bitCast(status);
+    const term_sig: u8 = if (linux.W.IFSIGNALED(raw)) @intCast(@backingInt(linux.W.TERMSIG(raw))) else 0;
     const code: u8 = if (linux.W.IFEXITED(raw)) linux.W.EXITSTATUS(raw) else 128;
-    return .{ .code = code, .stdout = stdout.items, .stderr = stderr.items };
+    return .{ .code = code, .term_sig = term_sig, .stdout = stdout.items, .stderr = stderr.items, .note = note };
+}
+
+fn countNewlines(a: Allocator, path: []const u8) usize {
+    const z = a.dupeSentinel(u8, path, 0) catch return 0;
+    const fd = linux.open(z.ptr, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
+    if (linux.errno(fd) != .SUCCESS) return 0;
+    defer _ = linux.close(@intCast(fd));
+    var n: usize = 0;
+    var buf: [256]u8 = undefined;
+    while (true) {
+        const got = linux.read(@intCast(fd), &buf, buf.len);
+        switch (linux.errno(got)) {
+            .SUCCESS => {
+                if (got == 0) break;
+                n += std.mem.count(u8, buf[0..got], "\n");
+            },
+            .INTR => continue,
+            else => break,
+        }
+    }
+    return n;
+}
+
+const SockFilter = extern struct {
+    code: u16,
+    jt: u8,
+    jf: u8,
+    k: u32,
+};
+
+const SockFprog = extern struct {
+    len: u16,
+    filter: [*]const SockFilter,
+};
+
+fn monoMs() i64 {
+    var ts: linux.timespec = undefined;
+    _ = linux.clock_gettime(.MONOTONIC, &ts);
+    return @as(i64, ts.sec) * 1000 + @divTrunc(@as(i64, ts.nsec), 1_000_000);
+}
+
+fn notifSizesMatch() bool {
+    var sizes: linux.SECCOMP.notif_sizes = undefined;
+    const rc = linux.seccomp(linux.SECCOMP.GET_NOTIF_SIZES, 0, &sizes);
+    if (linux.errno(rc) != .SUCCESS) return false;
+    return sizes.notif == @sizeOf(linux.SECCOMP.notif) and sizes.notif_resp == @sizeOf(linux.SECCOMP.notif_resp) and sizes.data == @sizeOf(linux.SECCOMP.data);
+}
+
+fn childNote(text: []const u8) void {
+    _ = linux.write(2, text.ptr, text.len);
+}
+
+/// Install a statx notifier and pass its fd across `sock`.
+/// An ordinary stat returns before the parent can deliver SIGTERM, so the
+/// parent stops that stat in the kernel and signals there.
+fn handListener(sock: linux.fd_t) bool {
+    if (linux.errno(linux.prctl(@backingInt(linux.PR.SET_NO_NEW_PRIVS), 1, 0, 0, 0)) != .SUCCESS) {
+        childNote("seccomp: no_new_privs\n");
+        return false;
+    }
+    const filters = [_]SockFilter{
+        .{ .code = 0x20, .jt = 0, .jf = 0, .k = 0 },
+        .{ .code = 0x15, .jt = 0, .jf = 1, .k = @backingInt(linux.SYS.statx) },
+        .{ .code = 0x06, .jt = 0, .jf = 0, .k = linux.SECCOMP.RET.USER_NOTIF },
+        .{ .code = 0x06, .jt = 0, .jf = 0, .k = linux.SECCOMP.RET.ALLOW },
+    };
+    const prog = SockFprog{ .len = @intCast(filters.len), .filter = &filters };
+    const fd = linux.seccomp(linux.SECCOMP.SET_MODE_FILTER, linux.SECCOMP.FILTER_FLAG.NEW_LISTENER, &prog);
+    if (linux.errno(fd) != .SUCCESS) {
+        childNote("seccomp: filter\n");
+        return false;
+    }
+    if (!sendFd(sock, @intCast(fd))) {
+        childNote("seccomp: send\n");
+        return false;
+    }
+    _ = linux.close(@intCast(fd));
+    return true;
+}
+
+fn sendFd(sock: linux.fd_t, fd: i32) bool {
+    var byte = [_]u8{1};
+    var iov = [_]std.posix.iovec_const{.{ .base = &byte, .len = 1 }};
+    var cbuf: [64]u8 align(8) = undefined;
+    @memset(&cbuf, 0);
+    const hdr: *linux.cmsghdr = @ptrCast(&cbuf);
+    const cmsg_len = @sizeOf(linux.cmsghdr) + @sizeOf(i32);
+    hdr.* = .{ .len = cmsg_len, .level = linux.SOL.SOCKET, .type = linux.SCM.RIGHTS };
+    const fdp: *i32 = @ptrFromInt(@intFromPtr(&cbuf) + @sizeOf(linux.cmsghdr));
+    fdp.* = fd;
+    const space = std.mem.alignForward(usize, cmsg_len, @sizeOf(usize));
+    var msg = linux.msghdr_const{
+        .name = null,
+        .namelen = 0,
+        .iov = &iov,
+        .iovlen = 1,
+        .control = &cbuf,
+        .controllen = space,
+        .flags = 0,
+    };
+    const n = linux.sendmsg(sock, &msg, 0);
+    return linux.errno(n) == .SUCCESS and n == 1;
+}
+
+fn recvFd(sock: linux.fd_t) ?i32 {
+    var byte = [_]u8{0};
+    var iov = [_]std.posix.iovec{.{ .base = &byte, .len = 1 }};
+    var cbuf: [64]u8 align(8) = undefined;
+    @memset(&cbuf, 0);
+    var msg = linux.msghdr{
+        .name = null,
+        .namelen = 0,
+        .iov = &iov,
+        .iovlen = 1,
+        .control = &cbuf,
+        .controllen = cbuf.len,
+        .flags = 0,
+    };
+    const n = linux.recvmsg(sock, &msg, 0);
+    if (linux.errno(n) != .SUCCESS or n != 1 or byte[0] != 1) return null;
+    if (msg.controllen < @sizeOf(linux.cmsghdr) + @sizeOf(i32)) return null;
+    const hdr: *linux.cmsghdr = @ptrCast(&cbuf);
+    if (hdr.level != linux.SOL.SOCKET or hdr.type != linux.SCM.RIGHTS) return null;
+    const fdp: *i32 = @ptrFromInt(@intFromPtr(&cbuf) + @sizeOf(linux.cmsghdr));
+    return fdp.*;
+}
+
+fn statxPath(pid: i32, addr: u64, buf: []u8) ?[]const u8 {
+    if (addr == 0 or buf.len == 0) return null;
+    var local = [_]std.posix.iovec{.{ .base = buf.ptr, .len = buf.len }};
+    var remote = [_]std.posix.iovec_const{.{ .base = @as([*]const u8, @ptrFromInt(addr)), .len = buf.len }};
+    const n = linux.process_vm_readv(pid, local[0..], remote[0..], 0);
+    if (linux.errno(n) != .SUCCESS or n == 0) return null;
+    const got = buf[0..n];
+    const end = std.mem.indexOfScalar(u8, got, 0) orelse return null;
+    return got[0..end];
+}
+
+fn takeStatx(listener: i32, pid: i32, match: ?[]const u8, signaled: *bool, saw: *usize, last: []u8, last_len: *usize, errn: *linux.E) void {
+    // The kernel rejects SECCOMP_IOCTL_NOTIF_RECV unless id, flags, and pid are zero.
+    var note: linux.SECCOMP.notif = std.mem.zeroes(linux.SECCOMP.notif);
+    const rc = linux.ioctl(listener, linux.SECCOMP.IOCTL_NOTIF.RECV, @intFromPtr(&note));
+    errn.* = linux.errno(rc);
+    if (errn.* != .SUCCESS) return;
+    saw.* += 1;
+    var path_buf: [4096]u8 = undefined;
+    const path = statxPath(pid, note.data.arg1, &path_buf);
+    if (path) |p| {
+        const n = @min(p.len, last.len);
+        @memcpy(last[0..n], p[0..n]);
+        last_len.* = n;
+    }
+    const hit = if (match) |want| (if (path) |p| std.mem.eql(u8, p, want) else false) else true;
+    if (hit and !signaled.*) {
+        _ = linux.kill(pid, .TERM);
+        signaled.* = true;
+    }
+    var resp = linux.SECCOMP.notif_resp{
+        .id = note.id,
+        .val = 0,
+        .@"error" = 0,
+        .flags = linux.SECCOMP.USER_NOTIF_FLAG_CONTINUE,
+    };
+    _ = linux.ioctl(listener, linux.SECCOMP.IOCTL_NOTIF.SEND, @intFromPtr(&resp));
+}
+
+fn setNonblock(fd: i32) void {
+    const got = linux.fcntl(fd, linux.F.GETFL, 0);
+    if (linux.errno(got) != .SUCCESS) return;
+    const old: u32 = @truncate(got);
+    const nonblock: u32 = @bitCast(linux.O{ .NONBLOCK = true });
+    _ = linux.fcntl(fd, linux.F.SETFL, @as(usize, old | nonblock));
+}
+
+fn readPipe(a: Allocator, item: *linux.pollfd, into: *std.ArrayList(u8), buf: []u8) !bool {
+    if (item.fd < 0 or item.revents == 0) return false;
+    const n = linux.read(item.fd, buf.ptr, buf.len);
+    switch (linux.errno(n)) {
+        .SUCCESS => {
+            if (n == 0) {
+                _ = linux.close(item.fd);
+                item.fd = -1;
+                return true;
+            }
+            try into.appendSlice(a, buf[0..n]);
+        },
+        .INTR, .AGAIN => {},
+        else => {
+            _ = linux.close(item.fd);
+            item.fd = -1;
+            return true;
+        },
+    }
+    return false;
+}
+
+/// Run `argv` and send SIGTERM at a statx.
+/// `stat_path` null sends it at the first statx, which is before a decision's
+/// SIGTERM handler. A path sends it at the stat of that path, which
+/// `--compare-config` does after its own SIGTERM handler is installed and
+/// before either evaluation.
+fn runTermOnStat(d: *Driver, argv: []const []const u8, env: Env, stat_path: ?[]const u8) !Ran {
+    if (!notifSizesMatch()) return error.Seccomp;
+    const a = d.a;
+    var argv_z = try a.allocSentinel(?[*:0]const u8, argv.len, null);
+    for (argv, 0..) |arg, i| argv_z[i] = (try a.dupeSentinel(u8, arg, 0)).ptr;
+    var env_z = try a.allocSentinel(?[*:0]const u8, env.count(), null);
+    var it = env.iterator();
+    var i: usize = 0;
+    while (it.next()) |entry| : (i += 1) {
+        const pair = try std.fmt.allocPrint(a, "{s}={s}", .{ entry.key_ptr.*, entry.value_ptr.* });
+        env_z[i] = (try a.dupeSentinel(u8, pair, 0)).ptr;
+    }
+    var in_pipe: [2]linux.fd_t = undefined;
+    var out_pipe: [2]linux.fd_t = undefined;
+    var err_pipe: [2]linux.fd_t = undefined;
+    var sv: [2]linux.fd_t = undefined;
+    if (linux.errno(linux.pipe2(&in_pipe, .{ .CLOEXEC = true })) != .SUCCESS) return error.Pipe;
+    if (linux.errno(linux.pipe2(&out_pipe, .{ .CLOEXEC = true })) != .SUCCESS) return error.Pipe;
+    if (linux.errno(linux.pipe2(&err_pipe, .{ .CLOEXEC = true })) != .SUCCESS) return error.Pipe;
+    if (linux.errno(linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0, &sv)) != .SUCCESS) return error.Socket;
+
+    const pid = linux.fork();
+    if (linux.errno(pid) != .SUCCESS) return error.Fork;
+    if (pid == 0) {
+        _ = linux.dup2(in_pipe[0], 0);
+        _ = linux.dup2(out_pipe[1], 1);
+        _ = linux.dup2(err_pipe[1], 2);
+        _ = linux.close(sv[0]);
+        if (!handListener(sv[1])) linux.exit(127);
+        _ = linux.close(sv[1]);
+        _ = linux.execve(argv_z[0].?, argv_z.ptr, env_z.ptr);
+        linux.exit(127);
+    }
+    _ = linux.close(in_pipe[0]);
+    _ = linux.close(out_pipe[1]);
+    _ = linux.close(err_pipe[1]);
+    _ = linux.close(in_pipe[1]);
+    _ = linux.close(sv[1]);
+    const listener = recvFd(sv[0]);
+    _ = linux.close(sv[0]);
+    if (listener == null) {
+        _ = linux.kill(@intCast(pid), .KILL);
+        return collectPipes(a, pid, out_pipe[0], err_pipe[0], null, null);
+    }
+    return collectPipes(a, pid, out_pipe[0], err_pipe[0], listener, stat_path);
+}
+
+fn collectPipes(a: Allocator, pid: usize, out_fd: linux.fd_t, err_fd: linux.fd_t, listener: ?i32, stat_path: ?[]const u8) !Ran {
+    var stdout: std.ArrayList(u8) = .empty;
+    var stderr: std.ArrayList(u8) = .empty;
+    var fds = [_]linux.pollfd{
+        .{ .fd = out_fd, .events = linux.POLL.IN },
+        .{ .fd = err_fd, .events = linux.POLL.IN },
+        .{ .fd = listener orelse -1, .events = linux.POLL.IN },
+    };
+    if (listener) |fd| setNonblock(fd);
+    var signaled = false;
+    var saw: usize = 0;
+    var last: [192]u8 = undefined;
+    var last_len: usize = 0;
+    var errn: linux.E = .SUCCESS;
+    const child: i32 = @intCast(pid);
+    const start = monoMs();
+    var buf: [4096]u8 = undefined;
+    while (fds[0].fd >= 0 or fds[1].fd >= 0) {
+        if (listener != null and monoMs() - start > 15_000) {
+            _ = linux.kill(child, .KILL);
+            break;
+        }
+        const ready = linux.poll(&fds, if (listener != null) 3 else 2, if (listener != null) 200 else -1);
+        if (linux.errno(ready) == .INTR) continue;
+        if (linux.errno(ready) != .SUCCESS) break;
+        if (try readPipe(a, &fds[0], &stdout, &buf)) {}
+        if (try readPipe(a, &fds[1], &stderr, &buf)) {}
+        if (listener) |fd| {
+            var n: u8 = 0;
+            while (n < 4) : (n += 1) {
+                const before = saw;
+                takeStatx(fd, child, stat_path, &signaled, &saw, &last, &last_len, &errn);
+                if (saw == before) break;
+            }
+        }
+    }
+    if (listener) |fd| _ = linux.close(fd);
+    if (fds[0].fd >= 0) _ = linux.close(fds[0].fd);
+    if (fds[1].fd >= 0) _ = linux.close(fds[1].fd);
+    const note = if (listener == null)
+        "no listener"
+    else if (signaled)
+        "signaled"
+    else
+        std.fmt.allocPrint(a, "no signal saw={d} err={d} rev={d} last={s}", .{ saw, @backingInt(errn), fds[2].revents, last[0..last_len] }) catch "no signal";
+    return waitRan(pid, stdout, stderr, note);
 }

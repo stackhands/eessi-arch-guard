@@ -72,6 +72,15 @@ Optional site tools ship in `share/`, each with a how-to:
 - `eessi-arch-guard --check-revision --stat FILE [--min N]` reads the CVMFS client revision from `cvmfs_config stat` output, the `REVISION` column of the plain form or the `Revision` line of `stat -v`, and compares it with a minimum: [Check the client revision](docs/orgmode/howto/check-the-client-revision.org).
   `share/cvmfsrev.py` takes the same options and runs it.
   With `--json`, the same check prints one JSON line instead of `revision N`.
+- `eessi-arch-guard --compare-config FILE` evaluates the guard decision under the configuration in use and under `FILE`.
+  It prints each decision field whose value differs.
+  The comparison writes no cache and no state.
+  Exit 0 means the decisions agree, exit 1 means a field differs, and exit 2 means a usage or read error.
+  A call that has not returned 5 seconds after the time limit writes nothing and exits 2.
+  The comparison reads the stored change of an environment variable, so a rule that sets it to unset differs from a rule that removes it.
+  A removal is still written as unset.
+  A SIGTERM during the comparison writes nothing and exits 2.
+  With `--json`, the comparison is one JSON line whose `schema_version` is 1.
 
 ## Flags and environment
 
@@ -81,6 +90,7 @@ eessi-arch-guard --check-submit --partition NAME [--constraint NAME] [--eb-stack
 eessi-arch-guard --check-submit --target TARGET [--eb-stack PATH] [--json]
 eessi-arch-guard --check-mount [--repo PATH] [--site PATH] [--eessi PATH] [--modulepath PATH] [--mountinfo FILE] [--require-input] [--json]
 eessi-arch-guard --check-revision --stat FILE [--min N] [--json]
+eessi-arch-guard --compare-config FILE [--json]
 ```
 
 `--shell` prints bash assignments.
@@ -91,6 +101,7 @@ The default TaskProlog failure policy is unchanged.
 The trees EESSI-extend installs into count too: `EESSI_USER_INSTALL`, `EESSI_PROJECT_INSTALL`, and `HOME/eessi` when neither of those is set, each at `versions/EESSI_VERSION/software/OS/TARGET/modules/all`.
 With `--json`, that check prints one object with `schema_version` 1 instead of the text summary.
 `--json` prints one line of JSON with the decision summary on stdout instead of prolog or shell lines on a normal run; with `--dry-run`, it emits the same decision fields plus the diagnostic keys; with `--check-submit`, it emits the check document; with `--check-mount` and `--check-revision`, it emits that check's document instead of the text report.
+With `--compare-config`, that line is the comparison document.
 `--chain PATH` runs an existing task prolog first.
 `--timeout SEC` bounds the decision.
 `--syslog TARGET` (or config `syslog`, or `EESSI_ARCH_GUARD_SYSLOG` when the config names no target) emits structured RFC 5424 or native `systemd-journald` events (`journald`, `syslog`, `unix:///path`, `journal+unix:///path`, `udp://host:port`, `tcp://host:port`) with stable `MSGID` values (`EESSI_ARCH_RELOAD` on reload, `EESSI_ARCH_FAIL` on failure, and `EESSI_ARCH_SKIP` / `EESSI_ARCH_NOOP` when `EESSI_ARCH_GUARD_SYSLOG_ALL=1` or config `syslog_all = 1`).

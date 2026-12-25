@@ -34,6 +34,8 @@ What eessi-arch-guard reports in each case: the marker it sets in the task's env
   A side that is empty or holds a line break reads =unrecognized=.
 - A failure changes nothing else in the environment.
 - The exit status is 0 in every case, and 78 with =--strict= for a failure, a time limit, a =SIGTERM=, an unexpected exception and a call that did not return.
+- With =--compare-config=, a call that has not returned 5 seconds after the time limit writes nothing and exits 2.
+- With =--compare-config=, a =SIGTERM= writes nothing and exits 2.
 - With =SLURM_JOB_ID= set, the outcome is stored for the other tasks of the step on the node, except a timeout, a =SIGTERM=, an unexpected exception and a call that did not return.
 
 ** Messages

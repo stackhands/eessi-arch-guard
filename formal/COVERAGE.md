@@ -249,3 +249,73 @@ A PWD the fragment clears becomes the logical PWD when the old PWD names the wor
 The model checker reports a violation of `ClearedPwdAbsent`.
 Scenario `pwd_clear_named` finishes at phase `done` with `pwd` `logical`.
 The other five invariants hold on that run.
+
+`formal/CompareConfig.lean` covers `diffDecision`, `envSame` and `terminated` in `zig/compare.zig` and `loadCompareFile` and `runCompare` in `zig/main.zig`.
+`identical_configs_no_diff` states that two configurations with the same timeout and the same rule produce no differing field.
+`identical_fields_no_diff` states that every list of fields with equal values produces no differing field.
+`symlink_refused` states that a symlink is a usage error.
+`nonregular_refused` states that a file that is not regular is a usage error.
+`missing_file_usage` states that a missing file is a usage error.
+`compare_needs_file` states that `--compare-config` without a file is a usage error.
+`unset_value_differs_from_removal` and `removal_differs_from_unset_value` state that a stored value of unset and a removal are different changes in either order.
+`unset_value_agrees` states that two stored values of unset are the same change.
+`removal_agrees` states that two removals are the same change.
+`removal_renders_unset` states that a removal is rendered as the word unset.
+`terminated_is_usage` states that a comparison a SIGTERM stopped exits 2.
+`terminated_no_diff` states that a comparison a SIGTERM stopped reports no differing field.
+`formal/broken/IdenticalConfigs.lean` keeps `identical_configs_no_diff` word for word.
+Its model reports a differing field when the two configurations are equal.
+`lean` must reject that file.
+`formal/broken/SymlinkRefused.lean` keeps `symlink_refused` word for word.
+Its model accepts a symlink.
+`lean` must reject that file.
+`formal/broken/NonRegularRefused.lean` keeps `nonregular_refused` word for word.
+Its model accepts a file that is not regular.
+`lean` must reject that file.
+`formal/broken/MissingFileUsage.lean` keeps `missing_file_usage` word for word.
+Its model treats a missing file as success.
+`lean` must reject that file.
+`formal/broken/CompareNeedsFile.lean` keeps `compare_needs_file` word for word.
+Its model treats a missing argument as success.
+`lean` must reject that file.
+`formal/broken/EnvUnsetValue.lean` keeps `unset_value_differs_from_removal` word for word.
+Its model compares the rendered words of two environment changes.
+`lean` must reject that file.
+`formal/broken/TerminatedUsage.lean` keeps `terminated_is_usage` word for word.
+Its model exits 1 when a SIGTERM stopped the comparison.
+`lean` must reject that file.
+The Temporal Logic of Actions model `formal/CompareConfig.tla` covers `diffDecision`, `envSame` and `terminated` in `zig/compare.zig`, and `loadCompareFile` and `runCompare` in `zig/main.zig`.
+`NoStateWrite` requires the comparison to write no cache and no state.
+`IdenticalNoDiff` requires identical decisions to report no differing field.
+`NoFileIsUsage` requires a missing argument to be a usage error.
+`MissingIsUsage` requires a missing file to be a usage error.
+`SymlinkRefused` requires a symlink to be refused.
+`NonRegularRefused` requires a file that is not regular to be refused.
+`TerminatedIsUsage` requires a comparison that a SIGTERM stopped to exit 2 with no differing field.
+`StoredEnvCompared` requires an environment variable to be reported as differing exactly when its stored changes differ, and a removal to be rendered as unset.
+`formal/CompareConfig.cfg` sets `WriteState`, `ReportSame`, `ReportTerminated` and `CompareRendered` to `FALSE`.
+That config also refuses a symlink, a file that is not regular, a missing file, and a missing argument.
+`formal/CompareConfig-broken-write.cfg` sets `WriteState` to `TRUE`.
+The model checker must report a violation of `NoStateWrite`.
+`IdenticalNoDiff`, `NoFileIsUsage`, `MissingIsUsage`, `SymlinkRefused`, `NonRegularRefused`, `TerminatedIsUsage` and `StoredEnvCompared` hold on that run.
+`formal/CompareConfig-broken-identical.cfg` sets `ReportSame` to `TRUE`.
+The model checker must report a violation of `IdenticalNoDiff`.
+`NoStateWrite`, `NoFileIsUsage`, `MissingIsUsage`, `SymlinkRefused`, `NonRegularRefused`, `TerminatedIsUsage` and `StoredEnvCompared` hold on that run.
+`formal/CompareConfig-broken-symlink.cfg` sets `AcceptSymlink` to `TRUE`.
+The model checker must report a violation of `SymlinkRefused`.
+`NoStateWrite`, `IdenticalNoDiff`, `NoFileIsUsage`, `MissingIsUsage`, `NonRegularRefused`, `TerminatedIsUsage` and `StoredEnvCompared` hold on that run.
+`formal/CompareConfig-broken-nonregular.cfg` sets `AcceptNonRegular` to `TRUE`.
+The model checker must report a violation of `NonRegularRefused`.
+`NoStateWrite`, `IdenticalNoDiff`, `NoFileIsUsage`, `MissingIsUsage`, `SymlinkRefused`, `TerminatedIsUsage` and `StoredEnvCompared` hold on that run.
+`formal/CompareConfig-broken-missing.cfg` sets `AcceptMissing` to `TRUE`.
+The model checker must report a violation of `MissingIsUsage`.
+`NoStateWrite`, `IdenticalNoDiff`, `NoFileIsUsage`, `SymlinkRefused`, `NonRegularRefused`, `TerminatedIsUsage` and `StoredEnvCompared` hold on that run.
+`formal/CompareConfig-broken-none.cfg` sets `AcceptNone` to `TRUE`.
+The model checker must report a violation of `NoFileIsUsage`.
+`NoStateWrite`, `IdenticalNoDiff`, `MissingIsUsage`, `SymlinkRefused`, `NonRegularRefused`, `TerminatedIsUsage` and `StoredEnvCompared` hold on that run.
+`formal/CompareConfig-broken-terminated.cfg` sets `ReportTerminated` to `TRUE`.
+The model checker must report a violation of `TerminatedIsUsage`.
+`NoStateWrite`, `IdenticalNoDiff`, `NoFileIsUsage`, `MissingIsUsage`, `SymlinkRefused`, `NonRegularRefused` and `StoredEnvCompared` hold on that run.
+`formal/CompareConfig-broken-env.cfg` sets `CompareRendered` to `TRUE`.
+The model checker must report a violation of `StoredEnvCompared`.
+`NoStateWrite`, `IdenticalNoDiff`, `NoFileIsUsage`, `MissingIsUsage`, `SymlinkRefused`, `NonRegularRefused` and `TerminatedIsUsage` hold on that run.

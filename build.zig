@@ -212,6 +212,24 @@ pub fn build(b: *std.Build) void {
     addScoutTlc(b, formal, tla_jar, "formal/ShellBook.tla", "formal/ShellBook-broken-named-set.cfg", ".zig-cache/tlc-shell-book-named-set", 12, "Invariant SetPwdStays is violated");
     addScoutTlc(b, formal, tla_jar, "formal/ShellBook.tla", "formal/ShellBook-broken-named-clear.cfg", ".zig-cache/tlc-shell-book-named-clear", 12, "Invariant ClearedPwdAbsent is violated");
 
+    addScoutLean(b, formal, &lean_pin.step, "CompareConfig.lean", false);
+    addScoutLean(b, formal, &lean_pin.step, "broken/IdenticalConfigs.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/SymlinkRefused.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/NonRegularRefused.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/MissingFileUsage.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/CompareNeedsFile.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/EnvUnsetValue.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/TerminatedUsage.lean", true);
+    addScoutTlc(b, formal, tla_jar, "formal/CompareConfig.tla", "formal/CompareConfig.cfg", ".zig-cache/tlc-compare-config", 0, "No error has been found.");
+    addScoutTlc(b, formal, tla_jar, "formal/CompareConfig.tla", "formal/CompareConfig-broken-write.cfg", ".zig-cache/tlc-compare-config-write", 12, "Invariant NoStateWrite is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/CompareConfig.tla", "formal/CompareConfig-broken-identical.cfg", ".zig-cache/tlc-compare-config-identical", 12, "Invariant IdenticalNoDiff is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/CompareConfig.tla", "formal/CompareConfig-broken-symlink.cfg", ".zig-cache/tlc-compare-config-symlink", 12, "Invariant SymlinkRefused is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/CompareConfig.tla", "formal/CompareConfig-broken-nonregular.cfg", ".zig-cache/tlc-compare-config-nonregular", 12, "Invariant NonRegularRefused is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/CompareConfig.tla", "formal/CompareConfig-broken-missing.cfg", ".zig-cache/tlc-compare-config-missing", 12, "Invariant MissingIsUsage is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/CompareConfig.tla", "formal/CompareConfig-broken-none.cfg", ".zig-cache/tlc-compare-config-none", 12, "Invariant NoFileIsUsage is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/CompareConfig.tla", "formal/CompareConfig-broken-terminated.cfg", ".zig-cache/tlc-compare-config-terminated", 12, "Invariant TerminatedIsUsage is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/CompareConfig.tla", "formal/CompareConfig-broken-env.cfg", ".zig-cache/tlc-compare-config-env", 12, "Invariant StoredEnvCompared is violated");
+
     const test_step = b.step("test", "Run the Zig unit tests and the mount and revision checks");
     test_step.dependOn(&b.addRunArtifact(unit).step);
     addCheckJson(b, exe, test_step);
@@ -341,6 +359,8 @@ fn addCheckJson(b: *std.Build, exe: *std.Build.Step.Compile, test_step: *std.Bui
     _ = files.add("rev-signed", "Revision: " ++ signed_max ++ "\n");
     _ = files.add("rev-past", "Revision: " ++ signed_past ++ "\n");
     _ = files.add("rev-over", "Revision: " ++ unsigned_past ++ "\n");
+    _ = files.add("same.conf", "timeout = 60\n");
+    _ = files.add("rules.conf", "timeout = 15\n\n[[env]]\nset.UCX_TLS = rc,sm,self\n");
     const root = files.getDirectory();
     const site_first = site_modules ++ ":" ++ eessi_modules;
     const eessi_first = eessi_modules ++ ":" ++ site_modules;
@@ -508,6 +528,48 @@ fn addCheckJson(b: *std.Build, exe: *std.Build.Step.Compile, test_step: *std.Bui
             .code = 2,
             .stdout = "{\"exit\": 2, \"exit_semantic\": \"invalid\", \"kind\": \"check-revision\", \"message\": \"no revision in the stat output\", \"minimum\": null, \"revision\": null, \"schema_version\": 1, \"source\": \"stat\"}\n",
             .stderr = "eessi-arch-guard: no revision in the stat output\n",
+        },
+        .{
+            .name = "compare-config agrees when the decision does not change",
+            .args = &.{ "--compare-config", "same.conf" },
+            .code = 0,
+            .stdout = "",
+            .stderr = "",
+        },
+        .{
+            .name = "compare-config json is one document when the decisions agree",
+            .args = &.{ "--compare-config", "same.conf", "--json" },
+            .code = 0,
+            .stdout = "{\"diffs\": [], \"exit\": 0, \"exit_semantic\": \"ok\", \"kind\": \"compare-config\", \"message\": null, \"schema_version\": 1}\n",
+            .stderr = "",
+        },
+        .{
+            .name = "compare-config ignores env rules when the decision skips",
+            .args = &.{ "--compare-config", "rules.conf" },
+            .code = 0,
+            .stdout = "",
+            .stderr = "",
+        },
+        .{
+            .name = "compare-config json names a missing file",
+            .args = &.{ "--compare-config", "absent.conf", "--json" },
+            .code = 2,
+            .stdout = "{\"diffs\": [], \"exit\": 2, \"exit_semantic\": \"invalid\", \"kind\": \"compare-config\", \"message\": \"cannot read absent.conf: [Errno 2] No such file or directory: 'absent.conf'\", \"schema_version\": 1}\n",
+            .stderr = "eessi-arch-guard: cannot read absent.conf: [Errno 2] No such file or directory: 'absent.conf'\n",
+        },
+        .{
+            .name = "compare-config text names a missing file on stderr",
+            .args = &.{ "--compare-config", "absent.conf" },
+            .code = 2,
+            .stdout = "",
+            .stderr = "eessi-arch-guard: cannot read absent.conf: [Errno 2] No such file or directory: 'absent.conf'\n",
+        },
+        .{
+            .name = "compare-config json needs a file",
+            .args = &.{ "--compare-config", "--json" },
+            .code = 2,
+            .stdout = "{\"diffs\": [], \"exit\": 2, \"exit_semantic\": \"invalid\", \"kind\": \"compare-config\", \"message\": \"--compare-config needs one configuration file\", \"schema_version\": 1}\n",
+            .stderr = "eessi-arch-guard: --compare-config needs one configuration file\n",
         },
     };
     for (checks) |check| {

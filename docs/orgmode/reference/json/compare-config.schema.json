@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://stackhands.github.io/eessi-arch-guard/reference/json/compare-config.schema.json",
+  "title": "eessi-arch-guard --compare-config --json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "kind",
+    "diffs",
+    "message",
+    "exit",
+    "exit_semantic"
+  ],
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "kind": { "type": "string", "const": "compare-config" },
+    "diffs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["field", "in_use", "file"],
+        "properties": {
+          "field": { "type": "string" },
+          "in_use": { "type": ["string", "null"] },
+          "file": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "message": { "type": ["string", "null"] },
+    "exit": { "type": "integer", "minimum": 0, "maximum": 255 },
+    "exit_semantic": {
+      "type": "string",
+      "enum": ["ok", "differs", "invalid"]
+    }
+  }
+}
