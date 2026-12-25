@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://stackhands.github.io/eessi-arch-guard/reference/json/explain.schema.json",
+  "title": "eessi-arch-guard --explain --json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "kind",
+    "recorded",
+    "detected",
+    "recorded_accel",
+    "detected_accel",
+    "stack"
+  ],
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "kind": { "type": "string", "const": "explain" },
+    "recorded": { "type": ["string", "null"] },
+    "detected": { "type": ["string", "null"] },
+    "recorded_accel": { "type": ["string", "null"] },
+    "detected_accel": { "type": ["string", "null"] },
+    "stack": { "type": "string", "enum": ["reload", "keep"] }
+  }
+}

@@ -20,6 +20,7 @@ Draft 2020-12 schemas live beside this page:
 | =--check-submit --json= | =json/check-submit.schema.json= | One object; =kind= is =check-submit= and =exit_semantic= is =ok=, =missing=, or =invalid= |
 | =--check-mount --json= | =json/check-mount.schema.json= | One object; =kind= is =check-mount= and =exit_semantic= is =ok=, =failed=, or =invalid= |
 | =--check-revision --json= | =json/check-revision.schema.json= | One object; =kind= is =check-revision= and =exit_semantic= is =ok=, =behind=, or =invalid= |
+| =--explain --json= | =json/explain.schema.json= | One object; =kind= is =explain= and =stack= is =reload= or =keep= |
 | =--restore= reply on stdout | =json/restore-reply.schema.json= | The helper's response object |
 
 ** Exit codes with =--json= on stdout
@@ -35,6 +36,7 @@ When a chained prolog exits non-zero, stdout holds its prolog output only; no de
 | =--check-submit --json= | Yes, one line | =0=, =1= (missing modules), or =2= (invalid input or tool error) | =ok=, =missing=, or =invalid= |
 | =--check-mount --json= | Yes, one line | =0=, =1= (mount or module order), or =2= (usage or read error) | =ok=, =failed=, or =invalid= |
 | =--check-revision --json= | Yes, one line | =0=, =1= (older than =--min=), or =2= (usage or read error) | =ok=, =behind=, or =invalid= |
+| =--explain --json= | Yes, one line | =0=, or =78= with =--strict= on =failed= | — |
 | Chained prolog failed | No | Chained status =N= | — |
 | =--restore= could not answer | Helper JSON (not a decision document) | =1= | — |
 | =-h=, =--version= | Usage or version text | =0= | — |
@@ -96,6 +98,15 @@ A usage or read error keeps its own sentence.
 
 =--dry-run --json= prints one line described by =json/dry-run.schema.json=.
 It keeps the decision keys of =json/decision.schema.json= and adds diagnostic groups for config, chain, syslog, job, and cache state.
+
+** Explain
+
+=--explain --json= prints one line described by =json/explain.schema.json=.
+The line names the recorded target, the detected target, the recorded accelerator, the detected accelerator, and whether the guard reloads the module stack or keeps it.
+An empty target is null.
+=schema_version= is 1 and =kind= is =explain=.
+The process exits 0, or 78 when =--strict= is set and the decision is =failed=, and that line is still printed.
+=--shell=, =--dry-run= and =--check-submit= do not change that line.
 
 ** See also
 

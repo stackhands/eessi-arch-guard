@@ -212,6 +212,16 @@ pub fn build(b: *std.Build) void {
     addScoutTlc(b, formal, tla_jar, "formal/ShellBook.tla", "formal/ShellBook-broken-named-set.cfg", ".zig-cache/tlc-shell-book-named-set", 12, "Invariant SetPwdStays is violated");
     addScoutTlc(b, formal, tla_jar, "formal/ShellBook.tla", "formal/ShellBook-broken-named-clear.cfg", ".zig-cache/tlc-shell-book-named-clear", 12, "Invariant ClearedPwdAbsent is violated");
 
+    addScoutLean(b, formal, &lean_pin.step, "Explain.lean", false);
+    addScoutLean(b, formal, &lean_pin.step, "broken/ExplainDecision.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/ExplainStrict.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/ExplainRecorded.lean", true);
+    addScoutTlc(b, formal, tla_jar, "formal/Explain.tla", "formal/Explain.cfg", ".zig-cache/tlc-explain", 0, "No error has been found.");
+    addScoutTlc(b, formal, tla_jar, "formal/Explain.tla", "formal/Explain-broken-write.cfg", ".zig-cache/tlc-explain-write", 12, "Invariant WritesNoState is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/Explain.tla", "formal/Explain-broken-decision.cfg", ".zig-cache/tlc-explain-decision", 12, "Invariant ExplainedIsGuard is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/Explain.tla", "formal/Explain-broken-strict.cfg", ".zig-cache/tlc-explain-strict", 12, "Invariant StrictFailedIs78 is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/Explain.tla", "formal/Explain-broken-modes.cfg", ".zig-cache/tlc-explain-modes", 12, "Invariant ExplainReplacesModes is violated");
+
     const test_step = b.step("test", "Run the Zig unit tests and the mount and revision checks");
     test_step.dependOn(&b.addRunArtifact(unit).step);
     addCheckJson(b, exe, test_step);
