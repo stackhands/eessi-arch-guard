@@ -1208,8 +1208,8 @@ fn waitRan(pid: usize, stdout: std.ArrayList(u8), stderr: std.ArrayList(u8), not
 }
 
 /// The listener path must not sit in wait forever.
-/// Five seconds after the pipes close is past any exit this case produces.
-/// A child still alive is killed and then collected for one second.
+/// The wait is five seconds.
+/// A child that is still alive is killed and collected for one second.
 fn waitRanBound(pid: usize, stdout: std.ArrayList(u8), stderr: std.ArrayList(u8), note: []const u8) Ran {
     const start = monoMs();
     while (monoMs() - start < 5_000) {
@@ -1223,7 +1223,7 @@ fn waitRanBound(pid: usize, stdout: std.ArrayList(u8), stderr: std.ArrayList(u8)
         _ = linux.nanosleep(&ts, null);
     }
     _ = linux.kill(@intCast(pid), .KILL);
-    // SIGKILL ends a target that the closed listener has already released.
+    // The five-second wait ended with the child still alive.
     // Collect it for at most one second so the case does not leave a zombie behind.
     const killed = monoMs();
     while (monoMs() - killed < 1_000) {
@@ -1607,6 +1607,9 @@ fn boundClosedListener(d: *Driver) void {
         _ = linux.close(sv[0]);
         if (!handListener(sv[1])) linux.exit(127);
         _ = linux.close(sv[1]);
+        // Sleep past the 1500 ms collection budget, then call statx.
+        var pause: linux.timespec = .{ .sec = 2, .nsec = 0 };
+        _ = linux.nanosleep(&pause, null);
         var st: linux.Statx = undefined;
         const rc = linux.statx(linux.AT.FDCWD, "/", 0, linux.STATX.BASIC_STATS, &st);
         linux.exit(if (linux.errno(rc) == .SUCCESS) 0 else 42);
@@ -1626,7 +1629,13 @@ fn boundClosedListener(d: *Driver) void {
         d.fail(name, "the listener fd was not received");
         return;
     };
-    sleepMs(200);
+    // Close only after the notification is queued.
+    if (!waitReadable(fd, 3_000)) {
+        _ = linux.close(fd);
+        settleChild(child);
+        d.fail(name, "the statx notification did not arrive");
+        return;
+    }
     _ = linux.close(fd);
     const sample = takeBound(child);
     std.debug.print("bounded wait closed listener code {d} term {d} elapsed {d} ms\n", .{ sample.ran.code, sample.ran.term_sig, sample.elapsed });
@@ -1732,12 +1741,4 @@ fn waitReadable(fd: i32, budget_ms: i64) bool {
         if ((fds[0].revents & @as(i16, linux.POLL.IN)) != 0) return true;
     }
     return false;
-}
-
-fn sleepMs(ms: i64) void {
-    const start = monoMs();
-    while (monoMs() - start < ms) {
-        var ts: linux.timespec = .{ .sec = 0, .nsec = 20 * 1000 * 1000 };
-        _ = linux.nanosleep(&ts, null);
-    }
 }
