@@ -1,0 +1,7 @@
+[version]
+files = [
+  "README.md",
+  "docs/orgmode/howto/install-the-prolog.org",
+  "docs/orgmode/reference/cli.org",
+  "docs/orgmode/tutorials/first-guarded-job.org",
+]
