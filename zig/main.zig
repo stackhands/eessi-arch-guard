@@ -76,7 +76,7 @@ const help_text =
     \\keys; with --explain it prints the explanation; with --check-submit it
     \\replaces the text summary; with --check-mount and --check-revision it
     \\replaces the text report; with --compare-config it
-    \replaces the difference list.
+    \\replaces the difference list.
     \\--chain PATH runs an existing task prolog first. Slurm does not pass arguments,
     \\so a site sets this in a wrapper or in a root-owned eessi-arch-guard.conf.
     \\--timeout SEC bounds the decision. The default is 60 seconds.
