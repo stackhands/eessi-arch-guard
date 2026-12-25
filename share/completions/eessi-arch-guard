@@ -16,7 +16,7 @@ _eessi_arch_guard() {
             return 0
             ;;
     esac
-    local opts="--shell --strict --dry-run --json --chain --timeout --syslog --restore
+    local opts="--shell --strict --dry-run --explain --json --chain --timeout --syslog --restore
         --check-submit --partition --constraint --eb-stack --target
         --check-mount --repo --site --eessi --modulepath --mountinfo --require-input
         --check-revision --stat --min -h --help --version"

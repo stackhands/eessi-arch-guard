@@ -76,7 +76,7 @@ Optional site tools ship in `share/`, each with a how-to:
 ## Flags and environment
 
 ```
-eessi-arch-guard [--shell] [--strict] [--dry-run] [--json] [--chain PATH] [--timeout SEC] [--syslog TARGET] [--restore] [-h|--help] [--version]
+eessi-arch-guard [--shell] [--strict] [--dry-run] [--explain] [--json] [--chain PATH] [--timeout SEC] [--syslog TARGET] [--restore] [-h|--help] [--version]
 eessi-arch-guard --check-submit --partition NAME [--constraint NAME] [--eb-stack PATH] [--json]
 eessi-arch-guard --check-submit --target TARGET [--eb-stack PATH] [--json]
 eessi-arch-guard --check-mount [--repo PATH] [--site PATH] [--eessi PATH] [--modulepath PATH] [--mountinfo FILE] [--require-input] [--json]
@@ -87,10 +87,15 @@ eessi-arch-guard --check-revision --stat FILE [--min N] [--json]
 `--strict` returns status 78 for a failed decision or unexpected exception; successful reloads, no-ops and intentional skips return zero.
 The default TaskProlog failure policy is unchanged.
 `--dry-run` loads the configuration, validates `--chain`, inspects the cache read-only, probes CPU and accelerator targets, and prints the decision it would make for the current node and job environment without executing `--chain`, writing cache or state, sending syslog events, or changing the environment.
+`--explain` prints the recorded EESSI target, the target detected on this node, and whether the guard reloads the module stack or keeps it.
+The explanation is read-only and writes no cache and no state.
+`--explain` replaces `--shell`, `--dry-run` and `--check-submit` when they are given together.
+`--explain --strict` exits 78 when the decision is `failed`, and exits 0 otherwise.
+With `--json`, that explanation is one line with `kind` `explain` and `schema_version` 1.
 `--check-submit` maps `--partition NAME` and optional `--constraint NAME` through the site configuration, or takes the CPU target itself from `--target TARGET` (for example `x86_64/amd/zen4`) with no site configuration, then uses `--eb-stack PATH` (or configured `eb_stack`) to check `LOADEDMODULES` against the target module tree without changing it.
 The trees EESSI-extend installs into count too: `EESSI_USER_INSTALL`, `EESSI_PROJECT_INSTALL`, and `HOME/eessi` when neither of those is set, each at `versions/EESSI_VERSION/software/OS/TARGET/modules/all`.
 With `--json`, that check prints one object with `schema_version` 1 instead of the text summary.
-`--json` prints one line of JSON with the decision summary on stdout instead of prolog or shell lines on a normal run; with `--dry-run`, it emits the same decision fields plus the diagnostic keys; with `--check-submit`, it emits the check document; with `--check-mount` and `--check-revision`, it emits that check's document instead of the text report.
+`--json` prints one line of JSON with the decision summary on stdout instead of prolog or shell lines on a normal run; with `--dry-run`, it emits the same decision fields plus the diagnostic keys; with `--explain`, it emits the explanation; with `--check-submit`, it emits the check document; with `--check-mount` and `--check-revision`, it emits that check's document instead of the text report.
 `--chain PATH` runs an existing task prolog first.
 `--timeout SEC` bounds the decision.
 `--syslog TARGET` (or config `syslog`, or `EESSI_ARCH_GUARD_SYSLOG` when the config names no target) emits structured RFC 5424 or native `systemd-journald` events (`journald`, `syslog`, `unix:///path`, `journal+unix:///path`, `udp://host:port`, `tcp://host:port`) with stable `MSGID` values (`EESSI_ARCH_RELOAD` on reload, `EESSI_ARCH_FAIL` on failure, and `EESSI_ARCH_SKIP` / `EESSI_ARCH_NOOP` when `EESSI_ARCH_GUARD_SYSLOG_ALL=1` or config `syslog_all = 1`).

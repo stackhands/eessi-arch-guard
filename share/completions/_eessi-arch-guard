@@ -3,6 +3,7 @@ _arguments \
     '--shell[print bash assignments]' \
     '--strict[exit 78 on a failed decision]' \
     '--dry-run[show the decision without changing anything]' \
+    '--explain[print the recorded and detected targets and the stack action]' \
     '--json[print one line of JSON]' \
     '--chain=[run an existing task prolog first]:path:_files' \
     '--timeout=[bound the decision, in seconds]:seconds:' \

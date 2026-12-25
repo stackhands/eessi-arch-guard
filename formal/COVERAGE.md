@@ -249,3 +249,39 @@ A PWD the fragment clears becomes the logical PWD when the old PWD names the wor
 The model checker reports a violation of `ClearedPwdAbsent`.
 Scenario `pwd_clear_named` finishes at phase `done` with `pwd` `logical`.
 The other five invariants hold on that run.
+
+`formal/Explain.lean` covers `explainAction`, `guardAction`, `explainExit` and `viewOf` in `zig/explain.zig`.
+The explained decision is the decision the guard reaches.
+`explained_decision_is_guard_decision_any` states that equality for any inputs.
+A differing target whose restore can be carried out is a reload.
+A matching target is kept.
+A differing target whose restore cannot be carried out is kept.
+`strictStatus` models `explainExit` and is 78 when the decision failed and `--strict` is set.
+It is 0 for every other pair of those two inputs.
+`--explain` and `--dry-run` share that status.
+The Temporal Logic of Actions model `formal/Explain.tla` covers `explainAction`, `guardAction` and `explainExit`.
+`WritesNoState` says the explanation writes no cache and no state.
+`formal/Explain.cfg` sets `WritesDuringExplain`, `RunShell`, `RunDry` and `RunSubmit` to false.
+The model checker finds no error.
+`formal/Explain-broken-write.cfg` sets `WritesDuringExplain` to true.
+The model checker reports a violation of `WritesNoState`.
+`ExplainedIsGuard` says the explained action is the action the guard reaches.
+`formal/Explain-broken-decision.cfg` sets `FlipExplain` to true.
+The model checker reports a violation of `ExplainedIsGuard`.
+`StrictFailedIs78` says a failed decision with strict set exits 78 and every other decision exits 0.
+`formal/Explain-broken-strict.cfg` sets `WrongStrictExit` to true.
+The model checker reports a violation of `StrictFailedIs78`.
+`ExplainReplacesModes` says `--explain` prints no shell text, no dry-run report and no check-submit result.
+`formal/Explain-broken-modes.cfg` sets `RunShell`, `RunDry` and `RunSubmit` to true.
+The model checker reports a violation of `ExplainReplacesModes`.
+`formal/broken/ExplainDecision.lean` keeps every differing target.
+The theorem text is the same as in `formal/Explain.lean`.
+Lean rejects that claim.
+`formal/broken/ExplainStrict.lean` keeps `explain_strict_failed_exits_78` and `explain_strict_status_any` word for word and returns 0 for a failed strict decision.
+Lean rejects that claim.
+`recordedField` models the source of `recorded` and `recorded_accel` in `viewOf`.
+A non-empty field from the decision is kept.
+An empty field uses the environment value, `EESSI_SOFTWARE_SUBDIR` or `EESSI_ACCEL_SUBDIR`.
+`recorded_field_any` states that choice for either emptiness.
+`formal/broken/ExplainRecorded.lean` keeps `empty_recorded_field_is_environment`, `present_recorded_field_is_decision` and `recorded_field_any` word for word and swaps the two sources.
+Lean rejects that claim.
