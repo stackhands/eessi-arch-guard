@@ -17,6 +17,10 @@ const Ran = struct {
     stderr: []const u8,
     /// Extra text from a watched run, empty for an ordinary run.
     note: []const u8 = "",
+    /// Successful listener reads.
+    saw: usize = 0,
+    /// Last listener-read errno. Zero is success.
+    recv_err: u16 = 0,
 };
 
 const Site = struct {
@@ -1526,8 +1530,13 @@ fn collectPipes(a: Allocator, pid: usize, out_fd: linux.fd_t, err_fd: linux.fd_t
         "signaled"
     else
         std.fmt.allocPrint(a, "no signal saw={d} err={d} rev={d} last={s}", .{ saw, @backingInt(errn), fds[2].revents, last[0..last_len] }) catch "no signal";
-    if (listener != null) return waitRanBound(pid, stdout, stderr, note);
-    return waitRan(pid, stdout, stderr, note);
+    var ran = if (listener != null)
+        waitRanBound(pid, stdout, stderr, note)
+    else
+        try waitRan(pid, stdout, stderr, note);
+    ran.saw = saw;
+    ran.recv_err = @intCast(@backingInt(errn));
+    return ran;
 }
 
 const bound_stuck_note = "the child did not exit after the seccomp listener closed";
@@ -1537,6 +1546,7 @@ fn boundChildWait(d: *Driver) void {
     boundExitedChild(d);
     boundSleeper(d);
     boundClosedListener(d);
+    boundOneRead(d);
 }
 
 fn boundExitedChild(d: *Driver) void {
@@ -1623,6 +1633,53 @@ fn boundClosedListener(d: *Driver) void {
     const ok = sample.ran.code == 42 and sample.ran.term_sig == 0 and sample.elapsed < 1_500 and sample.ran.note.len == 0 and childGone(child);
     if (!ok) settleChild(child);
     d.expect(name, ok, boundDetail(d, sample));
+}
+
+/// One statx through collectPipes is one successful listener read.
+fn boundOneRead(d: *Driver) void {
+    const name = "a queued statx is the only listener read";
+    const start = monoMs();
+    const ran = runOneStat(d) catch |err| {
+        d.fail(name, @errorName(err));
+        return;
+    };
+    const elapsed = monoMs() - start;
+    std.debug.print("one stat saw {d} recv {d} code {d} elapsed {d} ms\n", .{ ran.saw, ran.recv_err, ran.code, elapsed });
+    const detail = std.fmt.allocPrint(d.a, "code={d} sig={d} saw={d} recv={d} note={s} elapsed={d}", .{ ran.code, ran.term_sig, ran.saw, ran.recv_err, ran.note, elapsed }) catch "one stat";
+    d.expect(name, ran.code == 0 and ran.term_sig == 0 and ran.saw == 1 and ran.recv_err == 0 and elapsed < 2_000, detail);
+}
+
+fn runOneStat(d: *Driver) !Ran {
+    if (!notifSizesMatch()) return error.Seccomp;
+    const a = d.a;
+    var out_pipe: [2]linux.fd_t = undefined;
+    var err_pipe: [2]linux.fd_t = undefined;
+    var sv: [2]linux.fd_t = undefined;
+    if (linux.errno(linux.pipe2(&out_pipe, .{ .CLOEXEC = true })) != .SUCCESS) return error.Pipe;
+    if (linux.errno(linux.pipe2(&err_pipe, .{ .CLOEXEC = true })) != .SUCCESS) return error.Pipe;
+    if (linux.errno(linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0, &sv)) != .SUCCESS) return error.Socket;
+    const pid = linux.fork();
+    if (linux.errno(pid) != .SUCCESS) return error.Fork;
+    if (pid == 0) {
+        _ = linux.close(out_pipe[0]);
+        _ = linux.close(err_pipe[0]);
+        _ = linux.close(sv[0]);
+        if (!handListener(sv[1])) linux.exit(127);
+        _ = linux.close(sv[1]);
+        var st: linux.Statx = undefined;
+        const rc = linux.statx(linux.AT.FDCWD, "/", 0, linux.STATX.BASIC_STATS, &st);
+        linux.exit(if (linux.errno(rc) == .SUCCESS) 0 else 42);
+    }
+    _ = linux.close(out_pipe[1]);
+    _ = linux.close(err_pipe[1]);
+    _ = linux.close(sv[1]);
+    const listener = recvFd(sv[0]);
+    _ = linux.close(sv[0]);
+    if (listener == null) {
+        _ = linux.kill(@intCast(pid), .KILL);
+        return collectPipes(a, pid, out_pipe[0], err_pipe[0], null, null);
+    }
+    return collectPipes(a, pid, out_pipe[0], err_pipe[0], listener, "/eag-watch-miss");
 }
 
 const BoundSample = struct {
