@@ -131,3 +131,121 @@ Lean rejects that claim.
 `formal/broken/ShortFile.lean` claims a short file is dropped.
 Lean rejects that claim.
 The `formal` build step requires each broken variant to fail on its intended property.
+
+The Lean 4 file `formal/GuardLaunch.lean` covers `runArchdetect` and `applyLmod` in `zig/guard.zig`.
+An executable external `eessi_archdetect.sh` is executed as itself.
+A file this user may not execute is handed to `bash`.
+Lmod is asked for `python` output.
+A later set wins, an unset removes, and an untouched name stays.
+`formal/broken/ArchdetectDirect.lean`, `formal/broken/ArchdetectPlain.lean`, `formal/broken/LmodPython.lean`, `formal/broken/LaterSetWins.lean`, `formal/broken/UnsetRemoves.lean` and `formal/broken/UntouchedStays.lean` each keep one of those theorems and mutate the model.
+`lean` must reject each of them.
+The Temporal Logic of Actions model `formal/GuardLaunch.tla` covers the order of those launches.
+`executable` is TRUE or FALSE, so both branches of `runArchdetect` are in the model.
+`ExecutableArchdetectIsDirect` requires an executable archdetect to run directly.
+`PlainArchdetectGoesToBash` requires a file this user may not execute to be handed to `bash`.
+`LmodIsPython` requires Lmod to be asked for `python` output.
+`NoApplyScript` requires that the helper write no apply script.
+`formal/GuardLaunch.cfg` assigns the values those functions use.
+The safe config finds 8 distinct states.
+
+`formal/GuardLaunch-broken-arch.cfg` sets `BashForExecutable = TRUE`.
+An executable archdetect is handed to `bash`.
+The model checker reports a violation of `ExecutableArchdetectIsDirect`.
+`executable` is TRUE and `archMode` is `bash` at phase `archdetect`.
+`PlainArchdetectGoesToBash`, `LmodIsPython` and `NoApplyScript` hold on that run.
+
+`formal/GuardLaunch-broken-plain.cfg` sets `DirectForPlain = TRUE`.
+A file this user may not execute is executed as itself.
+The model checker reports a violation of `PlainArchdetectGoesToBash`.
+`executable` is FALSE and `archMode` is `direct` at phase `archdetect`.
+`ExecutableArchdetectIsDirect`, `LmodIsPython` and `NoApplyScript` hold on that run.
+
+`formal/GuardLaunch-broken-lmod.cfg` sets `BashLmod = TRUE`.
+Lmod is asked for `bash` output.
+The model checker reports a violation of `LmodIsPython`.
+`lmodMode` is `bash` at phase `purge`.
+`ExecutableArchdetectIsDirect`, `PlainArchdetectGoesToBash` and `NoApplyScript` hold on that run.
+
+`formal/GuardLaunch-broken-apply.cfg` sets `ApplyScript = TRUE`.
+The helper writes an apply script.
+The model checker reports a violation of `NoApplyScript`.
+`applied` is TRUE at phase `purge`.
+`ExecutableArchdetectIsDirect`, `PlainArchdetectGoesToBash` and `LmodIsPython` hold on that run.
+
+The Lean 4 file `formal/ShellBook.lean` covers the SHLVL and PWD bookkeeping of `applyLmod`, `adjustLevel` and `namesWorkingDirectory` in `zig/guard.zig`.
+`adjust` takes the low 32 bits of the level, adds +1 at startup and -1 at exec with 32-bit wrap, maps a negative sum to 0, and maps a sum of 1000 or more to 1.
+An untouched level returns, a startup level of 1000 or more ends at 0, a sourced level drops by one, and a cleared level ends at 0.
+A sourced level of 1001 ends at 1, a sourced level of 2147483648 ends at 1, and a sourced level of 2147483649 ends at 0.
+An untouched logical PWD that names the working directory stays.
+An untouched PWD that does not name the working directory becomes the working directory.
+A set PWD stays and a cleared PWD is absent, whether or not the old PWD names the working directory.
+`formal/broken/UntouchedLevel.lean`, `formal/broken/HighLevel.lean`, `formal/broken/SourcedLevel.lean`, `formal/broken/ClearedLevel.lean`, `formal/broken/Fragment1001.lean`, `formal/broken/FragmentHighBit.lean`, `formal/broken/FragmentPastHighBit.lean`, `formal/broken/UntouchedPwd.lean`, `formal/broken/LogicalPwd.lean`, `formal/broken/SetPwd.lean` and `formal/broken/ClearedPwd.lean` each keep one of those theorems and mutate the model.
+`formal/broken/Fragment1001.lean` drops the ceiling on exec, so a sourced level of 1001 ends at 1000.
+`formal/broken/FragmentHighBit.lean` and `formal/broken/FragmentPastHighBit.lean` add the delta without the 32-bit wrap.
+`formal/broken/LogicalPwd.lean` replaces an untouched logical PWD with the working directory.
+`lean` must reject each of them.
+The Temporal Logic of Actions model `formal/ShellBook.tla` covers the order of that bookkeeping.
+`Adjust` is the same shell-level adjustment.
+`UntouchedLevelReturns` requires startup and the exec decrement for a level the fragment leaves alone.
+`SourcedLevelDrops` requires the exec decrement after the fragment sets the level.
+`HighLevelResets` requires a fragment level of 1001 and a fragment level of 2147483648 to end at 1.
+`SetPwdStays` requires a PWD the fragment sets to survive, whether or not the old PWD names the working directory.
+`ClearedPwdAbsent` requires a PWD the fragment clears to stay absent, whether or not the old PWD names the working directory.
+`PwdBecomesCwd` requires an untouched PWD that does not name the working directory to become the working directory.
+`PwdBecomesCwd` also requires an untouched logical PWD that names the working directory to stay.
+`formal/ShellBook.cfg` assigns the values `applyLmod` uses.
+The safe config finds 50 distinct states.
+
+`formal/ShellBook-broken-untouched.cfg` sets `WrongUntouched = TRUE`.
+Startup leaves the level alone.
+The model checker reports a violation of `UntouchedLevelReturns`.
+Scenario `untouched` finishes at phase `done` with `shlvl` 4.
+The other five invariants hold on that run.
+
+`formal/ShellBook-broken-sourced.cfg` sets `WrongSourced = TRUE`.
+Exec leaves a sourced level alone.
+The model checker reports a violation of `SourcedLevelDrops`.
+Scenario `sourced` finishes at phase `done` with `shlvl` 7.
+The other five invariants hold on that run.
+
+`formal/ShellBook-broken-cap.cfg` sets `WrongCap = TRUE`.
+A sum of 1000 or more stays.
+The model checker reports a violation of `HighLevelResets`.
+Scenario `capped` finishes at phase `done` with `shlvl` 1000.
+The other five invariants hold on that run.
+
+`formal/ShellBook-broken-pwd.cfg` sets `WrongPwd = TRUE`.
+A PWD the fragment sets becomes the working directory.
+The model checker reports a violation of `SetPwdStays`.
+Scenario `pwd_set` finishes at phase `done` with `pwd` `cwd`.
+The other five invariants hold on that run.
+
+`formal/ShellBook-broken-clear.cfg` sets `WrongCleared = TRUE`.
+A PWD the fragment clears becomes the working directory.
+The model checker reports a violation of `ClearedPwdAbsent`.
+Scenario `pwd_clear` finishes at phase `done` with `pwd` `cwd`.
+The other five invariants hold on that run.
+
+`formal/ShellBook-broken-logical.cfg` sets `WrongLogical = TRUE`.
+An untouched logical PWD that names the working directory becomes the working directory.
+The model checker reports a violation of `PwdBecomesCwd`.
+Scenario `pwd_logical` finishes at phase `done` with `pwd` `cwd`.
+The other five invariants hold on that run.
+
+`formal/ShellBook-broken-cwd.cfg` sets `WrongCwd = TRUE`.
+An untouched PWD that does not name the working directory stays.
+The model checker reports a violation of `PwdBecomesCwd`.
+Scenario `pwd_cwd` finishes at phase `done` with `pwd` `old`.
+The other five invariants hold on that run.
+
+`formal/ShellBook-broken-named-set.cfg` sets `WrongNamedSet = TRUE`.
+A PWD the fragment sets becomes the logical PWD when the old PWD names the working directory.
+The model checker reports a violation of `SetPwdStays`.
+Scenario `pwd_set_named` finishes at phase `done` with `pwd` `logical`.
+The other five invariants hold on that run.
+
+`formal/ShellBook-broken-named-clear.cfg` sets `WrongNamedClear = TRUE`.
+A PWD the fragment clears becomes the logical PWD when the old PWD names the working directory.
+The model checker reports a violation of `ClearedPwdAbsent`.
+Scenario `pwd_clear_named` finishes at phase `done` with `pwd` `logical`.
+The other five invariants hold on that run.

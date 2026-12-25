@@ -176,6 +176,42 @@ pub fn build(b: *std.Build) void {
     addScoutTlc(b, formal, tla_jar, "formal/CpuFlagsTail.tla", "formal/CpuFlagsTail-broken-complete.cfg", ".zig-cache/tlc-cpu-flags-complete", 12, "Invariant CompleteKept is violated");
     addScoutTlc(b, formal, tla_jar, "formal/CpuFlagsTail.tla", "formal/CpuFlagsTail-broken-exact.cfg", ".zig-cache/tlc-cpu-flags-exact", 12, "Invariant ExactKept is violated");
 
+    addScoutLean(b, formal, &lean_pin.step, "GuardLaunch.lean", false);
+    addScoutLean(b, formal, &lean_pin.step, "broken/ArchdetectDirect.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/ArchdetectPlain.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/LmodPython.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/LaterSetWins.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/UnsetRemoves.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/UntouchedStays.lean", true);
+    addScoutTlc(b, formal, tla_jar, "formal/GuardLaunch.tla", "formal/GuardLaunch.cfg", ".zig-cache/tlc-guard-launch", 0, "No error has been found.");
+    addScoutTlc(b, formal, tla_jar, "formal/GuardLaunch.tla", "formal/GuardLaunch-broken-arch.cfg", ".zig-cache/tlc-guard-launch-arch", 12, "Invariant ExecutableArchdetectIsDirect is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/GuardLaunch.tla", "formal/GuardLaunch-broken-lmod.cfg", ".zig-cache/tlc-guard-launch-lmod", 12, "Invariant LmodIsPython is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/GuardLaunch.tla", "formal/GuardLaunch-broken-apply.cfg", ".zig-cache/tlc-guard-launch-apply", 12, "Invariant NoApplyScript is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/GuardLaunch.tla", "formal/GuardLaunch-broken-plain.cfg", ".zig-cache/tlc-guard-launch-plain", 12, "Invariant PlainArchdetectGoesToBash is violated");
+
+    addScoutLean(b, formal, &lean_pin.step, "ShellBook.lean", false);
+    addScoutLean(b, formal, &lean_pin.step, "broken/UntouchedLevel.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/HighLevel.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/SourcedLevel.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/ClearedLevel.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/UntouchedPwd.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/SetPwd.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/ClearedPwd.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/LogicalPwd.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/Fragment1001.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/FragmentHighBit.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/FragmentPastHighBit.lean", true);
+    addScoutTlc(b, formal, tla_jar, "formal/ShellBook.tla", "formal/ShellBook.cfg", ".zig-cache/tlc-shell-book", 0, "No error has been found.");
+    addScoutTlc(b, formal, tla_jar, "formal/ShellBook.tla", "formal/ShellBook-broken-untouched.cfg", ".zig-cache/tlc-shell-book-untouched", 12, "Invariant UntouchedLevelReturns is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/ShellBook.tla", "formal/ShellBook-broken-sourced.cfg", ".zig-cache/tlc-shell-book-sourced", 12, "Invariant SourcedLevelDrops is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/ShellBook.tla", "formal/ShellBook-broken-cap.cfg", ".zig-cache/tlc-shell-book-cap", 12, "Invariant HighLevelResets is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/ShellBook.tla", "formal/ShellBook-broken-pwd.cfg", ".zig-cache/tlc-shell-book-pwd", 12, "Invariant SetPwdStays is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/ShellBook.tla", "formal/ShellBook-broken-cwd.cfg", ".zig-cache/tlc-shell-book-cwd", 12, "Invariant PwdBecomesCwd is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/ShellBook.tla", "formal/ShellBook-broken-logical.cfg", ".zig-cache/tlc-shell-book-logical", 12, "Invariant PwdBecomesCwd is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/ShellBook.tla", "formal/ShellBook-broken-clear.cfg", ".zig-cache/tlc-shell-book-clear", 12, "Invariant ClearedPwdAbsent is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/ShellBook.tla", "formal/ShellBook-broken-named-set.cfg", ".zig-cache/tlc-shell-book-named-set", 12, "Invariant SetPwdStays is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/ShellBook.tla", "formal/ShellBook-broken-named-clear.cfg", ".zig-cache/tlc-shell-book-named-clear", 12, "Invariant ClearedPwdAbsent is violated");
+
     const test_step = b.step("test", "Run the Zig unit tests and the mount and revision checks");
     test_step.dependOn(&b.addRunArtifact(unit).step);
     addCheckJson(b, exe, test_step);
@@ -183,13 +219,99 @@ pub fn build(b: *std.Build) void {
 
     // The Python test suite against this binary, run in the build root:
     // -s tests is relative, and zig build may be started in a subdirectory.
-    const suite = b.addSystemCommand(&.{ "bash", "-c", "TOOL_BIN=\"$0\" exec python3 -m unittest discover -s tests" });
+    const arch_double = addDouble(b, target, "eessi-archdetect-double", "tests/stubs/archdetect.zig");
+    const smi_double = addDouble(b, target, "nvidia-smi-double", "tests/stubs/nvidia_smi.zig");
+    const lmod_double = addDouble(b, target, "lmod-double", "tests/stubs/lmod.zig");
+    const suite_launch = addDouble(b, target, "suite-launch", "tests/suite_launch.zig");
+    const build_version = addDouble(b, target, "build-version", "tests/build_version.zig");
+    const native_cases = addDouble(b, target, "native-cases", "tests/native_cases.zig");
+    const verify_harness = addDouble(b, target, "verify-harness", "tests/verify_harness.zig");
+    const pwd_named = addDouble(b, target, "pwd-named", "tests/pwd_named.zig");
+    const claim_check = addDouble(b, target, "claim-check", "tests/claim_check.zig");
+
+    const native = b.addRunArtifact(native_cases);
+    native.addArtifactArg(exe);
+    native.addArtifactArg(arch_double);
+    native.addArtifactArg(smi_double);
+    native.addArtifactArg(lmod_double);
+    native.setCwd(b.path("."));
+    native.expectExitCode(0);
+    native.has_side_effects = true;
+    const native_step = b.step("native-cases", "Run the Zig cases of the guard's archdetect and Lmod launches");
+    native_step.dependOn(&native.step);
+    test_step.dependOn(native_step);
+
+    const verify = b.addRunArtifact(verify_harness);
+    verify.addArtifactArg(lmod_double);
+    verify.setCwd(b.path("."));
+    verify.expectExitCode(0);
+    verify.has_side_effects = true;
+    const verify_step = b.step("verify-harness", "Check Bash's shell level and logical PWD, and the Lmod double");
+    verify_step.dependOn(&verify.step);
+    test_step.dependOn(verify_step);
+
+    const pwd = b.addRunArtifact(pwd_named);
+    pwd.addArtifactArg(exe);
+    pwd.addArtifactArg(lmod_double);
+    pwd.setCwd(b.path("."));
+    pwd.expectExitCode(0);
+    pwd.has_side_effects = true;
+    const pwd_step = b.step("pwd-named", "Check a set or cleared PWD when the old PWD names the working directory");
+    pwd_step.dependOn(&pwd.step);
+    test_step.dependOn(pwd_step);
+
+    const claim = b.addRunArtifact(claim_check);
+    claim.addArtifactArg(exe);
+    claim.addArtifactArg(lmod_double);
+    claim.setCwd(b.path("."));
+    claim.expectExitCode(0);
+    claim.has_side_effects = true;
+    const claim_step = b.step("claim-check", "Check the restore helper against Lmod's python launch and Bash");
+    claim_step.dependOn(&claim.step);
+    test_step.dependOn(claim_step);
+
+    const suite = b.addRunArtifact(suite_launch);
     suite.addArtifactArg(exe);
+    suite.addArtifactArg(arch_double);
+    suite.addArtifactArg(smi_double);
+    suite.addArtifactArg(lmod_double);
     suite.setCwd(b.path("."));
     suite.expectExitCode(0);
     // The cache hashes the binary, not the Python files the suite reads.
     suite.has_side_effects = true;
-    b.step("suite", "Run the Python test suite against the binary").dependOn(&suite.step);
+    // test_utf8_output_decodes_with_utf8_mode_off clears TOOL_BIN and reads
+    // zig-out/bin/eessi-arch-guard.
+    suite.step.dependOn(b.getInstallStep());
+    const suite_step = b.step("suite", "Run the Python test suite against the binary");
+    suite_step.dependOn(&suite.step);
+    suite_step.dependOn(b.getInstallStep());
+
+    const version_check = b.addRunArtifact(build_version);
+    version_check.addDirectoryArg(b.path("."));
+    version_check.addArg(b.graph.zig_exe);
+    version_check.setCwd(b.path("."));
+    version_check.expectExitCode(0);
+    version_check.has_side_effects = true;
+    b.step("build-version", "Check that --version carries build.zig.zon's version and -Dcommit").dependOn(&version_check.step);
+    test_step.dependOn(&version_check.step);
+
+    const stubs = b.step("stubs", "Install the Zig test doubles of eessi_archdetect.sh, nvidia-smi and Lmod");
+    stubs.dependOn(&b.addInstallArtifact(arch_double, .{}).step);
+    stubs.dependOn(&b.addInstallArtifact(smi_double, .{}).step);
+    stubs.dependOn(&b.addInstallArtifact(lmod_double, .{}).step);
+    stubs.dependOn(&b.addInstallArtifact(suite_launch, .{}).step);
+    stubs.dependOn(&b.addInstallArtifact(native_cases, .{}).step);
+    b.getInstallStep().dependOn(stubs);
+    test_step.dependOn(stubs);
+}
+
+fn addDouble(b: *std.Build, target: std.Build.ResolvedTarget, name: []const u8, source: []const u8) *std.Build.Step.Compile {
+    const double_mod = b.createModule(.{
+        .root_source_file = b.path(source),
+        .target = target,
+        .optimize = .ReleaseSafe,
+    });
+    return b.addExecutable(.{ .name = name, .root_module = double_mod, .linkage = .static });
 }
 
 const site_modules = "/opt/site/modules/all";

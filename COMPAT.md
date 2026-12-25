@@ -294,6 +294,10 @@ The binary keeps everything above except the following, and it adds `--check-mou
 |---|---|---|
 | `--version` | the version | the same version, then the build: `VERSION (TARGET, MODE, zig ZIG_VERSION, COMMIT)`; COMMIT comes from `-Dcommit`, `unknown` without it |
 | restore helper | `python3 -I -X utf8 eessi_arch_guard.py --restore` | the same binary with `--restore`; the request and reply keep their JSON shape |
+| `eessi_archdetect.sh` | always `bash --noprofile --norc --` the script | executed as itself when this user may execute it, and otherwise `bash --noprofile --norc --` the script |
+| Lmod inside the helper | `<lmod> bash`, then the shell code in `apply.sh` | `<lmod> python`, and Zig applies the environment changes |
+| the helper scratch directory | `fragment.sh` and `apply.sh` in a private directory | no scratch script is written |
+| an untouched absolute `PWD` that names the working directory, with `POSIXLY_CORRECT` or `POSIX_PEDANTIC` set at startup | Bash 5.2.21 enters POSIX mode and binds the canonical `PWD` in `apply.sh`, so `/x/link/` and `/x/link/./` become `/x/link` | the helper keeps the trailing slash and `/./` in the `PWD` it passes on |
 | the chained prolog's stdin | inherited | `/dev/null` |
 | an empty `PATH` entry, as in `/usr/bin:` or `::`, when `--check-submit` looks up `eb-stack` | the working directory is searched, as `shutil.which` does | skipped; a relative entry that is not empty, such as `.`, is still searched from the working directory |
 | the syslog destination | 0.3.x to 0.5.1: `--syslog`, then `EESSI_ARCH_GUARD_SYSLOG`, then `syslog` in the configuration file | `--syslog`, then `syslog` in the configuration file, then `EESSI_ARCH_GUARD_SYSLOG`: the job's environment cannot redirect or silence events the site configured |

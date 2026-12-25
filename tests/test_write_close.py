@@ -1,11 +1,10 @@
 """A failed close of a file the binary writes is reported.
 
-The restore helper closes the shell code it runs, and check-submit closes its
-planner inputs. A close that fails, as NFS and some quota setups report a lost
-write, makes the binary report the error text. The cases run the binary under
-``tests/fs_fail.c``, which lets the first close of the named file go through
-and then returns EIO from it. Each run uses a site of its own. Exit status and
-both streams are asserted and pinned in tests/golden/write-close-restore.txt,
+check-submit closes its planner inputs. A close that fails, as NFS and some
+quota setups report a lost write, makes the binary report the error text. The
+cases run the binary under ``tests/fs_fail.c``, which lets the first close of
+the named file go through and then returns EIO from it. Each run uses a site
+of its own. Exit status and both streams are asserted and pinned in
 tests/golden/write-close-submit.txt and tests/golden/write-close-interrupted.txt.
 The tracer needs gcc, ptrace and x86_64, and the cases skip without them.
 
@@ -32,8 +31,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import differential  # noqa: E402
 import golden  # noqa: E402
 from test_cpuinfo_tempdir import build as cpuinfo_build  # noqa: E402
-from test_restore_script_write import build as restore_build  # noqa: E402
-from test_restore_script_write import request as restore_request  # noqa: E402
 from test_submit_write_errno import ARGS as SUBMIT_ARGS  # noqa: E402
 from test_submit_write_errno import build as submit_build  # noqa: E402
 
@@ -42,7 +39,6 @@ EIO = "5"
 EIO_TEXT = "[Errno 5] Input/output error"
 EINTR = "4"
 EINTR_TEXT = "[Errno 4] Interrupted system call"
-RESTORE_FILES = ("fragment.sh", "apply.sh")
 SUBMIT_FILES = ("loaded.yml", "installed.txt", "unsupported.toml")
 CPUINFO_COPY = "eessi-arch-guard-cpu-"
 CPUINFO_MODES: Sequence[Sequence[str]] = ((), ("--json",), ("--shell",))
@@ -119,18 +115,6 @@ class WriteCloseTests(unittest.TestCase):
         sheet.check(self, label, golden.render(run.returncode, run.stdout, run.stderr))
         return run
 
-    def test_the_helper_reports_the_close_errno(self) -> None:
-        sheet = golden.Sheet("write-close-restore")
-        self.addCleanup(sheet.finish)
-        for name in RESTORE_FILES:
-            with self.subTest(name=name):
-                run = self.traced(
-                    sheet, name, name, restore_build, ["--restore"], restore_request
-                )
-                self.assertEqual(run.returncode, 1, run.stdout)
-                self.assertEqual(run.stdout, "")
-                self.assertEqual(run.stderr, "eessi-arch-guard: restore failed: %s\n" % EIO_TEXT)
-
     def test_check_submit_reports_the_close_errno(self) -> None:
         sheet = golden.Sheet("write-close-submit")
         self.addCleanup(sheet.finish)
@@ -143,21 +127,6 @@ class WriteCloseTests(unittest.TestCase):
     def test_an_interrupted_close_is_a_failure(self) -> None:
         sheet = golden.Sheet("write-close-interrupted")
         self.addCleanup(sheet.finish)
-        for name in RESTORE_FILES:
-            with self.subTest(name=name):
-                run = self.traced(
-                    sheet,
-                    "restore " + name,
-                    name,
-                    restore_build,
-                    ["--restore"],
-                    restore_request,
-                    EINTR,
-                )
-                self.assertEqual(
-                    run.observed(),
-                    (1, "", "eessi-arch-guard: restore failed: %s\n" % EINTR_TEXT),
-                )
         for name in SUBMIT_FILES:
             with self.subTest(name=name):
                 run = self.traced(

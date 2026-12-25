@@ -2,7 +2,6 @@
 
 import json
 import os
-import shutil
 import sys
 import tempfile
 import unittest
@@ -10,89 +9,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import harness  # noqa: E402
-from slurm_model import apply_task_prolog  # noqa: E402
-
-
-def _no_gpu_path(root):
-    """PATH with the GPU-less nvidia-smi stub first: the host's GPU stays out of the test."""
-    bindir = Path(root) / "bin"
-    bindir.mkdir(exist_ok=True)
-    shutil.copy(Path(__file__).resolve().parent / "stubs" / "nvidia-smi", bindir / "nvidia-smi")
-    os.chmod(bindir / "nvidia-smi", 0o755)
-    return "%s:/usr/bin:/bin" % bindir
-
-
-LMOD = Path("/usr/share/lmod/lmod/libexec/lmod")
-ZEN2 = "x86_64/amd/zen2"
-ZEN4 = "x86_64/amd/zen4"
-
-
-class YearModuleTests(unittest.TestCase):
-    @unittest.skipUnless(LMOD.is_file(), "Lmod libexec is not installed")
-    def test_real_lmod_restores_year_and_versioned_module_on_new_cpu(self):
-        with tempfile.TemporaryDirectory(prefix="eessi-year-module-") as temporary:
-            root = Path(temporary)
-            for cpu in (ZEN2, ZEN4):
-                software = root / "prefix/software/linux" / cpu / "software/R/4.4.2"
-                modules = root / "prefix/software/linux" / cpu / "modules/all/R"
-                software.mkdir(parents=True)
-                modules.mkdir(parents=True)
-                (modules / "4.4.2.lua").write_text('setenv("EBROOTR", "%s")\n' % software)
-            init = root / "prefix/init"
-            init.mkdir(parents=True)
-            shutil.copy(
-                Path(__file__).parent / "stubs/eessi_archdetect.sh", init / "eessi_archdetect.sh"
-            )
-            (init / "eessi_archdetect.sh").chmod(0o755)
-            core = root / "core/EESSI"
-            core.mkdir(parents=True)
-            (core / "2025.06.lua").write_text(
-                'local prefix = os.getenv("EESSI_PREFIX")\n'
-                'local line = capture("bash --noprofile --norc " .. '
-                'os.getenv("EESSI_INIT_PREFIX")\n'
-                '  .. "/eessi_archdetect.sh -a cpupath")\n'
-                "local chosen = nil\n"
-                'for path in string.gmatch(line, "[^:%s]+") do\n'
-                '  if isDir(prefix .. "/software/linux/" .. path .. "/software") then\n'
-                '    chosen = path; break\n'
-                '  end\n'
-                "end\n"
-                'if not chosen then LmodError("no software directory") end\n'
-                'setenv("EESSI_SOFTWARE_SUBDIR", chosen)\n'
-                'setenv("EESSI_VERSION", "2025.06")\n'
-                'setenv("EESSI_ACCEL_SUBDIR", "")\n'
-                'prepend_path("MODULEPATH", prefix .. "/software/linux/" .. chosen\n'
-                '  .. "/modules/all")\n'
-            )
-            (root / "core/2026.lua").write_text(
-                'setenv("ARCH_GUARD_YEAR_TARGET", os.getenv("EESSI_SOFTWARE_SUBDIR"))\n'
-            )
-            cpuinfo = root / "cpuinfo"
-            cpuinfo.write_text("eessi_arch_matches: x86_64/amd/zen2:x86_64/generic\n")
-            env = {
-                "PATH": _no_gpu_path(root),
-                "HOME": str(root),
-                "TMPDIR": str(root),
-                "LANG": "C",
-                "LC_ALL": "C",
-                "MODULEPATH": str(root / "core"),
-                "EESSI_PREFIX": str(root / "prefix"),
-                "EESSI_INIT_PREFIX": str(init),
-                "EESSI_PROC_CPUINFO": str(cpuinfo),
-                "EESSI_OS_TYPE": "linux",
-                "EESSI_SOFTWARE_SUBDIR": ZEN4,
-                "EESSI_VERSION": "2025.06",
-                "LOADEDMODULES": "EESSI/2025.06:2026:R/4.4.2",
-                "LMOD_CMD": str(LMOD),
-            }
-            result = harness.run_guard(env, ["--strict"])
-            self.assertEqual(result.returncode, 0, result.stderr)
-            changes, _printed = apply_task_prolog(result.stdout)
-            self.assertEqual(changes["EESSI_SOFTWARE_SUBDIR"], ZEN2)
-            self.assertEqual(changes["ARCH_GUARD_YEAR_TARGET"], ZEN2)
-            self.assertIn(ZEN2, changes["EBROOTR"])
-            self.assertIn("2026", {**env, **changes}["LOADEDMODULES"].split(":"))
-            self.assertNotIn("EESSI_ARCH_GUARD_FAILED", changes)
 
 
 class SyslogHostileTargetTests(unittest.TestCase):

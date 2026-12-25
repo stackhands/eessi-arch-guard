@@ -22,15 +22,15 @@ jobs:
         with:
           version: 0.17.1
           use-cache: true
-      - run: zig fmt --check build.zig build.zig.zon zig
+      - run: zig fmt --check build.zig build.zig.zon zig tests
       - run: zig build test --summary all
       - run: zig build -Drelease=true
       - name: build.zig.zon's version and -Dcommit reach --version
-        run: bash tests/build_version.sh
+        run: zig build build-version
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: zig-release-x86_64
-          path: zig-out/bin/eessi-arch-guard
+          path: zig-out/bin/
           if-no-files-found: error
 
   test:
@@ -65,12 +65,12 @@ jobs:
         with:
           name: zig-release-x86_64
           path: zig-out/bin
-      - run: chmod +x zig-out/bin/eessi-arch-guard
+      - run: chmod +x zig-out/bin/eessi-arch-guard zig-out/bin/suite-launch zig-out/bin/eessi-archdetect-double zig-out/bin/nvidia-smi-double zig-out/bin/lmod-double zig-out/bin/native-cases
       - uses: ./.github/actions/allow-userns
       - name: build the _launch extension in place
         run: python -m pip install setuptools && python setup.py build_ext --inplace
       - name: test
-        run: TOOL_BIN="$PWD/zig-out/bin/eessi-arch-guard" python -m unittest discover -s tests -v
+        run: zig-out/bin/suite-launch "$PWD/zig-out/bin/eessi-arch-guard" "$PWD/zig-out/bin/eessi-archdetect-double" "$PWD/zig-out/bin/nvidia-smi-double" "$PWD/zig-out/bin/lmod-double"
 
   zig-arm:
     # The same build and suite on aarch64.
@@ -94,12 +94,12 @@ jobs:
       - run: python -m pip install jsonschema
       - run: zig build test --summary all
       - run: zig build -Drelease=true
-      - run: bash tests/build_version.sh
+      - run: zig build build-version
       - uses: ./.github/actions/allow-userns
       - name: build the _launch extension in place
         run: python -m pip install setuptools && python setup.py build_ext --inplace
       - name: test
-        run: TOOL_BIN="$PWD/zig-out/bin/eessi-arch-guard" python -m unittest discover -s tests -v
+        run: zig-out/bin/suite-launch "$PWD/zig-out/bin/eessi-arch-guard" "$PWD/zig-out/bin/eessi-archdetect-double" "$PWD/zig-out/bin/nvidia-smi-double" "$PWD/zig-out/bin/lmod-double"
 
   wheels:
     # cibuildwheel builds the wheels in the manylinux2014 images: one abi3
@@ -212,7 +212,9 @@ jobs:
         with:
           name: zig-release-x86_64
           path: zig-out/bin
-      - run: chmod +x zig-out/bin/eessi-arch-guard
+      - run: chmod +x zig-out/bin/eessi-arch-guard zig-out/bin/suite-launch zig-out/bin/eessi-archdetect-double zig-out/bin/nvidia-smi-double zig-out/bin/lmod-double zig-out/bin/native-cases
+      - name: the Zig cases of the guard launches
+        run: zig-out/bin/native-cases "$PWD/zig-out/bin/eessi-arch-guard" "$PWD/zig-out/bin/eessi-archdetect-double" "$PWD/zig-out/bin/nvidia-smi-double" "$PWD/zig-out/bin/lmod-double"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: wheels-x86_64
@@ -265,7 +267,9 @@ jobs:
         with:
           name: zig-release-x86_64
           path: zig-out/bin
-      - run: chmod +x zig-out/bin/eessi-arch-guard
+      - run: chmod +x zig-out/bin/eessi-arch-guard zig-out/bin/suite-launch zig-out/bin/eessi-archdetect-double zig-out/bin/nvidia-smi-double zig-out/bin/lmod-double zig-out/bin/native-cases
+      - name: the Zig cases of the guard launches
+        run: zig-out/bin/native-cases "$PWD/zig-out/bin/eessi-arch-guard" "$PWD/zig-out/bin/eessi-archdetect-double" "$PWD/zig-out/bin/nvidia-smi-double" "$PWD/zig-out/bin/lmod-double"
       - name: The guard
         run: TOOL_BIN="$PWD/zig-out/bin/eessi-arch-guard" python -m unittest discover -s tests -p 'test_real_eb_stack.py' -v
 
@@ -285,7 +289,9 @@ jobs:
         with:
           name: zig-release-x86_64
           path: zig-out/bin
-      - run: chmod +x zig-out/bin/eessi-arch-guard
+      - run: chmod +x zig-out/bin/eessi-arch-guard zig-out/bin/suite-launch zig-out/bin/eessi-archdetect-double zig-out/bin/nvidia-smi-double zig-out/bin/lmod-double zig-out/bin/native-cases
+      - name: the Zig cases of the guard launches
+        run: zig-out/bin/native-cases "$PWD/zig-out/bin/eessi-arch-guard" "$PWD/zig-out/bin/eessi-archdetect-double" "$PWD/zig-out/bin/nvidia-smi-double" "$PWD/zig-out/bin/lmod-double"
       - uses: ./.github/actions/allow-userns
       - name: run documentation examples
         run: |
