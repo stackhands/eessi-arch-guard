@@ -1185,6 +1185,13 @@ fn runWith(d: *Driver, argv: []const []const u8, env: Env, stdin: ?[]const u8, f
     return waitRan(pid, stdout, stderr, "");
 }
 
+fn ranFromStatus(status: i32, stdout: std.ArrayList(u8), stderr: std.ArrayList(u8), note: []const u8) Ran {
+    const raw: u32 = @bitCast(status);
+    const term_sig: u8 = if (linux.W.IFSIGNALED(raw)) @intCast(@backingInt(linux.W.TERMSIG(raw))) else 0;
+    const code: u8 = if (linux.W.IFEXITED(raw)) linux.W.EXITSTATUS(raw) else 128;
+    return .{ .code = code, .term_sig = term_sig, .stdout = stdout.items, .stderr = stderr.items, .note = note };
+}
+
 fn waitRan(pid: usize, stdout: std.ArrayList(u8), stderr: std.ArrayList(u8), note: []const u8) !Ran {
     var status: i32 = 0;
     while (true) {
@@ -1192,10 +1199,27 @@ fn waitRan(pid: usize, stdout: std.ArrayList(u8), stderr: std.ArrayList(u8), not
         if (linux.errno(wr) == .INTR) continue;
         break;
     }
-    const raw: u32 = @bitCast(status);
-    const term_sig: u8 = if (linux.W.IFSIGNALED(raw)) @intCast(@backingInt(linux.W.TERMSIG(raw))) else 0;
-    const code: u8 = if (linux.W.IFEXITED(raw)) linux.W.EXITSTATUS(raw) else 128;
-    return .{ .code = code, .term_sig = term_sig, .stdout = stdout.items, .stderr = stderr.items, .note = note };
+    return ranFromStatus(status, stdout, stderr, note);
+}
+
+/// The listener path must not sit in wait forever.
+/// A target blocked in a seccomp notification stays uninterruptible until the listener is closed.
+/// A kernel that does not wake that wait would pin this process for the rest of the job.
+/// Five seconds after the pipes close is past any exit this case produces.
+fn waitRanBound(pid: usize, stdout: std.ArrayList(u8), stderr: std.ArrayList(u8), note: []const u8) Ran {
+    const start = monoMs();
+    while (monoMs() - start < 5_000) {
+        var status: i32 = 0;
+        const wr = linux.waitpid(@intCast(pid), &status, linux.W.NOHANG);
+        const err = linux.errno(wr);
+        if (err == .INTR) continue;
+        if (err == .SUCCESS and wr == pid) return ranFromStatus(status, stdout, stderr, note);
+        if (err != .SUCCESS) return .{ .code = 128, .stdout = stdout.items, .stderr = stderr.items, .note = "the child could not be collected" };
+        var ts: linux.timespec = .{ .sec = 0, .nsec = 20 * 1000 * 1000 };
+        _ = linux.nanosleep(&ts, null);
+    }
+    _ = linux.kill(@intCast(pid), .KILL);
+    return .{ .code = 128, .stdout = stdout.items, .stderr = stderr.items, .note = "the child did not exit after the seccomp listener closed" };
 }
 
 fn countNewlines(a: Allocator, path: []const u8) usize {
@@ -1472,12 +1496,13 @@ fn collectPipes(a: Allocator, pid: usize, out_fd: linux.fd_t, err_fd: linux.fd_t
         if (try readPipe(a, &fds[0], &stdout, &buf)) {}
         if (try readPipe(a, &fds[1], &stderr, &buf)) {}
         if (listener) |fd| {
-            var n: u8 = 0;
-            while (n < 4) : (n += 1) {
-                const before = saw;
+            // SECCOMP_IOCTL_NOTIF_RECV waits while the queue is empty.
+            // O_NONBLOCK does not change that wait.
+            // Before Linux 6.11 the wait also stays blocked after the target has exited.
+            // A second read after the matching statx was continued never returns.
+            // poll reports a queued notification, and that is the only time this reads one.
+            if ((fds[2].revents & @as(i16, linux.POLL.IN)) != 0)
                 takeStatx(fd, child, stat_path, &signaled, &saw, &last, &last_len, &errn);
-                if (saw == before) break;
-            }
         }
     }
     if (listener) |fd| _ = linux.close(fd);
@@ -1489,5 +1514,6 @@ fn collectPipes(a: Allocator, pid: usize, out_fd: linux.fd_t, err_fd: linux.fd_t
         "signaled"
     else
         std.fmt.allocPrint(a, "no signal saw={d} err={d} rev={d} last={s}", .{ saw, @backingInt(errn), fds[2].revents, last[0..last_len] }) catch "no signal";
+    if (listener != null) return waitRanBound(pid, stdout, stderr, note);
     return waitRan(pid, stdout, stderr, note);
 }
