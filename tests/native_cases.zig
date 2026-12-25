@@ -1402,14 +1402,6 @@ fn takeStatx(listener: i32, pid: i32, match: ?[]const u8, signaled: *bool, saw: 
     _ = linux.ioctl(listener, linux.SECCOMP.IOCTL_NOTIF.SEND, @intFromPtr(&resp));
 }
 
-fn setNonblock(fd: i32) void {
-    const got = linux.fcntl(fd, linux.F.GETFL, 0);
-    if (linux.errno(got) != .SUCCESS) return;
-    const old: u32 = @truncate(got);
-    const nonblock: u32 = @bitCast(linux.O{ .NONBLOCK = true });
-    _ = linux.fcntl(fd, linux.F.SETFL, @as(usize, old | nonblock));
-}
-
 fn readPipe(a: Allocator, item: *linux.pollfd, into: *std.ArrayList(u8), buf: []u8) !bool {
     if (item.fd < 0 or item.revents == 0) return false;
     const n = linux.read(item.fd, buf.ptr, buf.len);
@@ -1492,7 +1484,6 @@ fn collectPipes(a: Allocator, pid: usize, out_fd: linux.fd_t, err_fd: linux.fd_t
         .{ .fd = err_fd, .events = linux.POLL.IN },
         .{ .fd = listener orelse -1, .events = linux.POLL.IN },
     };
-    if (listener) |fd| setNonblock(fd);
     var signaled = false;
     var saw: usize = 0;
     var last: [192]u8 = undefined;
