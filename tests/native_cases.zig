@@ -160,6 +160,7 @@ pub fn main(init: std.process.Init) !u8 {
     try scopedCpuinfoUsesTmpdir(&d);
     try stubContracts(&d);
     try compareConfigTerm(&d);
+    boundChildWait(&d);
     try compareUnsetValueAgainstRemoval(&d);
     try realLmod(&d);
     try explainTargets(&d);
@@ -1203,9 +1204,8 @@ fn waitRan(pid: usize, stdout: std.ArrayList(u8), stderr: std.ArrayList(u8), not
 }
 
 /// The listener path must not sit in wait forever.
-/// A target blocked in a seccomp notification stays uninterruptible until the listener is closed.
-/// A kernel that does not wake that wait would pin this process for the rest of the job.
 /// Five seconds after the pipes close is past any exit this case produces.
+/// A child still alive is killed and then collected for one second.
 fn waitRanBound(pid: usize, stdout: std.ArrayList(u8), stderr: std.ArrayList(u8), note: []const u8) Ran {
     const start = monoMs();
     while (monoMs() - start < 5_000) {
@@ -1528,4 +1528,159 @@ fn collectPipes(a: Allocator, pid: usize, out_fd: linux.fd_t, err_fd: linux.fd_t
         std.fmt.allocPrint(a, "no signal saw={d} err={d} rev={d} last={s}", .{ saw, @backingInt(errn), fds[2].revents, last[0..last_len] }) catch "no signal";
     if (listener != null) return waitRanBound(pid, stdout, stderr, note);
     return waitRan(pid, stdout, stderr, note);
+}
+
+const bound_stuck_note = "the child did not exit after the seccomp listener closed";
+
+/// The production bounded wait collects an exited child, kills a sleeper, and sees a closed listener release statx.
+fn boundChildWait(d: *Driver) void {
+    boundExitedChild(d);
+    boundSleeper(d);
+    boundClosedListener(d);
+}
+
+fn boundExitedChild(d: *Driver) void {
+    const name = "a child that has already exited is collected by the bounded wait";
+    const pid = linux.fork();
+    if (linux.errno(pid) != .SUCCESS) {
+        d.fail(name, "fork failed");
+        return;
+    }
+    if (pid == 0) linux.exit(41);
+    const child: i32 = @intCast(pid);
+    const sample = takeBound(child);
+    std.debug.print("bounded wait exited code {d} elapsed {d} ms\n", .{ sample.ran.code, sample.elapsed });
+    const ok = sample.ran.code == 41 and sample.ran.term_sig == 0 and sample.elapsed < 1_500 and sample.ran.note.len == 0 and childGone(child);
+    if (!ok) settleChild(child);
+    d.expect(name, ok, boundDetail(d, sample));
+}
+
+fn boundSleeper(d: *Driver) void {
+    const name = "a child that stays alive is killed and collected by the bounded wait";
+    const pid = linux.fork();
+    if (linux.errno(pid) != .SUCCESS) {
+        d.fail(name, "fork failed");
+        return;
+    }
+    if (pid == 0) {
+        var ts: linux.timespec = .{ .sec = 30, .nsec = 0 };
+        _ = linux.nanosleep(&ts, null);
+        linux.exit(0);
+    }
+    const child: i32 = @intCast(pid);
+    const sample = takeBound(child);
+    std.debug.print("bounded wait sleeper code {d} elapsed {d} ms\n", .{ sample.ran.code, sample.elapsed });
+    const ok = sample.ran.code == 128 and sample.elapsed >= 5_000 and sample.elapsed <= 6_500 and std.mem.eql(u8, sample.ran.note, bound_stuck_note) and childGone(child);
+    if (!ok) settleChild(child);
+    d.expect(name, ok, boundDetail(d, sample));
+}
+
+fn boundClosedListener(d: *Driver) void {
+    const name = "a child blocked in statx exits after the listener closes";
+    if (!notifSizesMatch()) {
+        d.fail(name, "the notification sizes do not match");
+        return;
+    }
+    var sv: [2]linux.fd_t = undefined;
+    if (linux.errno(linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0, &sv)) != .SUCCESS) {
+        d.fail(name, "socketpair failed");
+        return;
+    }
+    const pid = linux.fork();
+    if (linux.errno(pid) != .SUCCESS) {
+        _ = linux.close(sv[0]);
+        _ = linux.close(sv[1]);
+        d.fail(name, "fork failed");
+        return;
+    }
+    if (pid == 0) {
+        _ = linux.close(sv[0]);
+        if (!handListener(sv[1])) linux.exit(127);
+        _ = linux.close(sv[1]);
+        var st: linux.Statx = undefined;
+        const rc = linux.statx(linux.AT.FDCWD, "/", 0, linux.STATX.BASIC_STATS, &st);
+        linux.exit(if (linux.errno(rc) == .SUCCESS) 0 else 42);
+    }
+    _ = linux.close(sv[1]);
+    const child: i32 = @intCast(pid);
+    if (!waitReadable(sv[0], 2_000)) {
+        _ = linux.close(sv[0]);
+        settleChild(child);
+        d.fail(name, "the listener fd did not arrive");
+        return;
+    }
+    const listener = recvFd(sv[0]);
+    _ = linux.close(sv[0]);
+    const fd = listener orelse {
+        settleChild(child);
+        d.fail(name, "the listener fd was not received");
+        return;
+    };
+    sleepMs(200);
+    _ = linux.close(fd);
+    const sample = takeBound(child);
+    std.debug.print("bounded wait closed listener code {d} term {d} elapsed {d} ms\n", .{ sample.ran.code, sample.ran.term_sig, sample.elapsed });
+    const ok = sample.ran.code == 42 and sample.ran.term_sig == 0 and sample.elapsed < 1_500 and sample.ran.note.len == 0 and childGone(child);
+    if (!ok) settleChild(child);
+    d.expect(name, ok, boundDetail(d, sample));
+}
+
+const BoundSample = struct {
+    ran: Ran,
+    elapsed: i64,
+};
+
+fn takeBound(child: i32) BoundSample {
+    const stdout: std.ArrayList(u8) = .empty;
+    const stderr: std.ArrayList(u8) = .empty;
+    const start = monoMs();
+    const ran = waitRanBound(@as(usize, @intCast(child)), stdout, stderr, "");
+    return .{ .ran = ran, .elapsed = monoMs() - start };
+}
+
+fn boundDetail(d: *Driver, sample: BoundSample) []const u8 {
+    return std.fmt.allocPrint(d.a, "code {d} signal {d} elapsed {d} note {s}", .{ sample.ran.code, sample.ran.term_sig, sample.elapsed, sample.ran.note }) catch "bounded wait";
+}
+
+fn childGone(pid: i32) bool {
+    var status: i32 = 0;
+    const wr = linux.waitpid(pid, &status, linux.W.NOHANG);
+    if (linux.errno(wr) != .CHILD) return false;
+    const probe = linux.syscall2(.kill, @as(u64, @as(u32, @bitCast(pid))), 0);
+    return linux.errno(probe) == .SRCH;
+}
+
+fn settleChild(pid: i32) void {
+    _ = linux.kill(pid, .KILL);
+    const start = monoMs();
+    while (monoMs() - start < 1_000) {
+        var status: i32 = 0;
+        const wr = linux.waitpid(pid, &status, linux.W.NOHANG);
+        const err = linux.errno(wr);
+        if (err == .INTR) continue;
+        if (err != .SUCCESS or wr == pid) return;
+        var ts: linux.timespec = .{ .sec = 0, .nsec = 20 * 1000 * 1000 };
+        _ = linux.nanosleep(&ts, null);
+    }
+}
+
+fn waitReadable(fd: i32, budget_ms: i64) bool {
+    const start = monoMs();
+    while (monoMs() - start < budget_ms) {
+        var fds = [1]linux.pollfd{.{ .fd = fd, .events = linux.POLL.IN, .revents = 0 }};
+        const ready = linux.poll(&fds, 1, 50);
+        const err = linux.errno(ready);
+        if (err == .INTR) continue;
+        if (err != .SUCCESS) return false;
+        if ((fds[0].revents & @as(i16, linux.POLL.IN)) != 0) return true;
+    }
+    return false;
+}
+
+fn sleepMs(ms: i64) void {
+    const start = monoMs();
+    while (monoMs() - start < ms) {
+        var ts: linux.timespec = .{ .sec = 0, .nsec = 20 * 1000 * 1000 };
+        _ = linux.nanosleep(&ts, null);
+    }
 }
