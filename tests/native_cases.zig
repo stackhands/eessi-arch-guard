@@ -162,8 +162,109 @@ pub fn main(init: std.process.Init) !u8 {
     try compareConfigTerm(&d);
     try compareUnsetValueAgainstRemoval(&d);
     try realLmod(&d);
+    try explainTargets(&d);
+    try explainStrict(&d);
     std.debug.print("{d} passed, {d} failed\n", .{ d.count, d.failures });
     return if (d.failures == 0) 0 else 1;
+}
+
+fn dirNames(a: Allocator, io: std.Io, path: []const u8) ![]const u8 {
+    var dir = try std.Io.Dir.cwd().openDir(io, path, .{ .iterate = true });
+    defer dir.close(io);
+    var list: std.ArrayList([]const u8) = .empty;
+    var it = dir.iterate();
+    while (try it.next(io)) |ent| try list.append(a, try a.dupe(u8, ent.name));
+    std.mem.sort([]const u8, list.items, {}, struct {
+        fn less(_: void, left: []const u8, right: []const u8) bool {
+            return std.mem.order(u8, left, right) == .lt;
+        }
+    }.less);
+    return std.mem.join(a, "\n", list.items);
+}
+
+fn explainTargets(d: *Driver) !void {
+    const s = try d.site();
+    var e = try d.env(s);
+    const before = try dirNames(d.a, d.io, s.tmp);
+    const ran = try run(d, &.{ d.guard, "--explain" }, &e, null, null);
+    const after = try dirNames(d.a, d.io, s.tmp);
+    const text_ok = ran.code == 0 and ran.stderr.len == 0 and contains(ran.stdout, "recorded: " ++ zen4) and contains(ran.stdout, "detected: " ++ zen2) and contains(ran.stdout, "stack: reload\n");
+    d.expect("explain names the recorded and detected targets", text_ok, ran.stdout);
+    d.expect("explain writes no file in the private temporary directory", std.mem.eql(u8, before, after), after);
+
+    try e.put("EESSI_SOFTWARE_SUBDIR", zen2);
+    const kept = try run(d, &.{ d.guard, "--explain" }, &e, null, null);
+    const kept_ok = kept.code == 0 and contains(kept.stdout, "recorded: " ++ zen2) and contains(kept.stdout, "detected: " ++ zen2) and contains(kept.stdout, "stack: keep\n");
+    d.expect("explain keeps a stack that already matches this node", kept_ok, kept.stdout);
+
+    const js = try run(d, &.{ d.guard, "--explain", "--json" }, &e, null, null);
+    const one = std.mem.count(u8, js.stdout, "\n") == 1 and std.mem.endsWith(u8, js.stdout, "\n");
+    const json_ok = js.code == 0 and js.stderr.len == 0 and one and contains(js.stdout, "\"schema_version\": 1") and contains(js.stdout, "\"kind\": \"explain\"") and contains(js.stdout, "\"stack\": \"keep\"") and contains(js.stdout, "\"recorded\": \"" ++ zen2 ++ "\"") and contains(js.stdout, "\"detected\": \"" ++ zen2 ++ "\"");
+    d.expect("explain json is one document", json_ok, js.stdout);
+
+    try e.put("EESSI_ARCH_GUARD", "0");
+    try e.put("EESSI_ACCEL_SUBDIR", "nvidia/cc80");
+    const off = try run(d, &.{ d.guard, "--explain" }, &e, null, null);
+    const off_ok = off.code == 0 and off.stderr.len == 0 and contains(off.stdout, "recorded: " ++ zen2 ++ "\n") and contains(off.stdout, "recorded_accel: nvidia/cc80\n") and contains(off.stdout, "detected: none\n") and contains(off.stdout, "detected_accel: none\n") and contains(off.stdout, "stack: keep\n");
+    d.expect("explain reports the recorded accelerator when the guard is off", off_ok, off.stdout);
+    const off_js = try run(d, &.{ d.guard, "--explain", "--json" }, &e, null, null);
+    const off_json_ok = off_js.code == 0 and off_js.stderr.len == 0 and contains(off_js.stdout, "\"recorded_accel\": \"nvidia/cc80\"") and contains(off_js.stdout, "\"detected_accel\": null");
+    d.expect("explain json reports the recorded accelerator when the guard is off", off_json_ok, off_js.stdout);
+
+    var plain = try d.env(s);
+    const usual = try run(d, &.{ d.guard, "--json" }, &plain, null, null);
+    d.expect("a run without explain still reloads", usual.code == 0 and contains(usual.stdout, "\"decision\": \"reloaded\"") and !contains(usual.stdout, "\"kind\": \"explain\""), usual.stdout);
+}
+
+fn explainStrict(d: *Driver) !void {
+    const s = try d.site();
+    var failed = try d.env(s);
+    try failed.put("LMOD_CMD", "/no/such/lmod");
+    const before = try dirNames(d.a, d.io, s.tmp);
+    const loose = try run(d, &.{ d.guard, "--explain" }, &failed, null, null);
+    const facts = contains(loose.stdout, "recorded: " ++ zen4) and contains(loose.stdout, "detected: " ++ zen2) and contains(loose.stdout, "stack: keep\n");
+    d.expect("explain keeps a failed decision at status 0", loose.code == 0 and loose.stderr.len == 0 and facts and !contains(loose.stdout, "export "), loose.stdout);
+
+    const strict = try run(d, &.{ d.guard, "--explain", "--strict" }, &failed, null, null);
+    d.expect("explain --strict exits 78 when the decision is failed", strict.code == 78 and strict.stderr.len == 0 and std.mem.eql(u8, strict.stdout, loose.stdout), strict.stdout);
+
+    const with_shell = try run(d, &.{ d.guard, "--explain", "--shell", "--strict" }, &failed, null, null);
+    d.expect("explain --shell --strict still prints the explanation and exits 78", with_shell.code == 78 and with_shell.stderr.len == 0 and std.mem.eql(u8, with_shell.stdout, loose.stdout), with_shell.stdout);
+
+    const with_dry = try run(d, &.{ d.guard, "--explain", "--dry-run", "--strict" }, &failed, null, null);
+    d.expect("explain --dry-run --strict still prints the explanation and exits 78", with_dry.code == 78 and with_dry.stderr.len == 0 and std.mem.eql(u8, with_dry.stdout, loose.stdout) and !contains(with_dry.stdout, "mode: ") and !contains(with_dry.stdout, "decision: "), with_dry.stdout);
+
+    const with_check = try run(d, &.{ d.guard, "--explain", "--check-submit", "--strict" }, &failed, null, null);
+    d.expect("explain --check-submit --strict still prints the explanation and exits 78", with_check.code == 78 and with_check.stderr.len == 0 and std.mem.eql(u8, with_check.stdout, loose.stdout) and !contains(with_check.stdout, "check-submit") and !contains(with_check.stderr, "check-submit"), with_check.stdout);
+
+    const js = try run(d, &.{ d.guard, "--explain", "--json", "--strict", "--shell", "--dry-run", "--check-submit" }, &failed, null, null);
+    const one = std.mem.count(u8, js.stdout, "\n") == 1 and std.mem.endsWith(u8, js.stdout, "\n");
+    const json_ok = js.code == 78 and js.stderr.len == 0 and one and contains(js.stdout, "\"schema_version\": 1") and contains(js.stdout, "\"kind\": \"explain\"") and contains(js.stdout, "\"stack\": \"keep\"") and !contains(js.stdout, "\"decision\"");
+    d.expect("explain --json --strict exits 78 with one explanation document", json_ok, js.stdout);
+
+    var ready = try d.env(s);
+    const kept = try run(d, &.{ d.guard, "--explain", "--strict", "--shell" }, &ready, null, null);
+    d.expect("explain --strict --shell exits 0 when the decision is not failed", kept.code == 0 and kept.stderr.len == 0 and contains(kept.stdout, "stack: reload\n") and !contains(kept.stdout, "export "), kept.stdout);
+    const dry_keep = try run(d, &.{ d.guard, "--explain", "--dry-run" }, &ready, null, null);
+    d.expect("explain --dry-run exits 0 and omits the dry-run report", dry_keep.code == 0 and contains(dry_keep.stdout, "stack: reload\n") and !contains(dry_keep.stdout, "mode: "), dry_keep.stdout);
+    const check_keep = try run(d, &.{ d.guard, "--explain", "--check-submit", "--partition", "cpu" }, &ready, null, null);
+    d.expect("explain --check-submit exits 0 and skips the submit check", check_keep.code == 0 and contains(check_keep.stdout, "recorded: ") and !contains(check_keep.stdout, "check-submit") and !contains(check_keep.stderr, "check-submit"), check_keep.stdout);
+
+    const marker = try join(d.a, &.{ s.root, "chain-ran" });
+    const script = try join(d.a, &.{ s.root, "chain.sh" });
+    const body = try std.fmt.allocPrint(d.a, "#!/bin/sh\necho ran > {s}\nexit 9\n", .{marker});
+    try write(d.io, script, body);
+    chmod(d.a, script, 0o755);
+    const chained = try run(d, &.{ d.guard, "--explain", "--chain", script }, &ready, null, null);
+    d.expect("explain does not run --chain", chained.code == 0 and contains(chained.stdout, "stack: reload\n") and !contains(chained.stdout, "ran") and !exists(d.a, marker), chained.stdout);
+    const all = try run(d, &.{ d.guard, "--explain", "--shell", "--dry-run", "--check-submit", "--chain", script, "--strict" }, &ready, null, null);
+    d.expect("explain with --shell, --dry-run and --check-submit prints that explanation", all.code == 0 and std.mem.eql(u8, all.stdout, kept.stdout) and !exists(d.a, marker), all.stdout);
+
+    const after = try dirNames(d.a, d.io, s.tmp);
+    d.expect("explain --strict writes no file in the private temporary directory", std.mem.eql(u8, before, after), after);
+
+    const dry = try run(d, &.{ d.guard, "--dry-run", "--strict" }, &failed, null, null);
+    d.expect("dry-run --strict still exits 78 on a failed decision", dry.code == 78 and contains(dry.stdout, "decision: failed\n"), dry.stdout);
 }
 
 fn reloadThroughPythonLmod(d: *Driver) !void {

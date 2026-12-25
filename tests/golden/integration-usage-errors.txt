@@ -15,7 +15,7 @@ rc: 0
 === '--' '--help'
 rc: 0
 --- stdout
-usage: eessi-arch-guard [--shell] [--strict] [--dry-run] [--json]
+usage: eessi-arch-guard [--shell] [--strict] [--dry-run] [--explain] [--json]
                         [--chain PATH] [--timeout SEC] [--syslog TARGET]
                         [--restore] [-h|--help] [--version]
        eessi-arch-guard --check-submit --partition NAME [--constraint NAME]
@@ -38,10 +38,14 @@ with no site config.
 --shell prints bash for: eval "$(eessi-arch-guard --shell)"
 --strict returns 78 on a failed decision or an unexpected exception.
 --dry-run evaluates config, chain, probes, and decision without writing state.
+--explain prints the recorded EESSI target, the target detected on this node,
+and whether the guard reloads the module stack or keeps it, and writes no
+cache and no state.
 --json prints one line of JSON with schema_version 1. On a decision run it
 replaces prolog or shell lines; with --dry-run it also carries the diagnostic
-keys; with --check-submit it replaces the text summary; with --check-mount
-and --check-revision it replaces the text report; with --compare-config it
+keys; with --explain it prints the explanation; with --check-submit it
+replaces the text summary; with --check-mount and --check-revision it
+replaces the text report; with --compare-config it
 replaces the difference list.
 --chain PATH runs an existing task prolog first. Slurm does not pass arguments,
 so a site sets this in a wrapper or in a root-owned eessi-arch-guard.conf.

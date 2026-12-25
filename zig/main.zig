@@ -17,6 +17,7 @@ const jsonout = @import("jsonout.zig");
 const jsonline = @import("jsonline.zig");
 const syslog = @import("syslog.zig");
 const sitetools = @import("sitetools.zig");
+const explain = @import("explain.zig");
 const compare = @import("compare.zig");
 
 const sys = common.sys;
@@ -34,15 +35,17 @@ pub const version = build_options.version;
 const tool = "eessi-arch-guard";
 /// The bare version, then this build.
 const version_text = cli.versionLine(tool, version, build_options.commit)[tool.len + 1 ..];
-const strict_failure_exit: u8 = 78;
+const strict_failure_exit = explain.strict_failure_exit;
+/// The default time limit in seconds: the Python guard's 60 when neither `--timeout` nor the configuration file sets one.
 pub const default_timeout: f64 = 60.0;
 /// TIMEOUT_MAX, as Python prints it: the Python guard's subprocess waits
 /// with poll(), whose timeout is a C int of milliseconds.
 pub const timeout_max: f64 = 2147483.647;
+/// `timeout_max` as the Python guard prints it.
 pub const timeout_max_text = "2147483.647";
 
 const help_text =
-    \\usage: eessi-arch-guard [--shell] [--strict] [--dry-run] [--json]
+    \\usage: eessi-arch-guard [--shell] [--strict] [--dry-run] [--explain] [--json]
     \\                        [--chain PATH] [--timeout SEC] [--syslog TARGET]
     \\                        [--restore] [-h|--help] [--version]
     \\       eessi-arch-guard --check-submit --partition NAME [--constraint NAME]
@@ -65,11 +68,15 @@ const help_text =
     \\--shell prints bash for: eval "$(eessi-arch-guard --shell)"
     \\--strict returns 78 on a failed decision or an unexpected exception.
     \\--dry-run evaluates config, chain, probes, and decision without writing state.
+    \\--explain prints the recorded EESSI target, the target detected on this node,
+    \\and whether the guard reloads the module stack or keeps it, and writes no
+    \\cache and no state.
     \\--json prints one line of JSON with schema_version 1. On a decision run it
     \\replaces prolog or shell lines; with --dry-run it also carries the diagnostic
-    \\keys; with --check-submit it replaces the text summary; with --check-mount
-    \\and --check-revision it replaces the text report; with --compare-config it
-    \\replaces the difference list.
+    \\keys; with --explain it prints the explanation; with --check-submit it
+    \\replaces the text summary; with --check-mount and --check-revision it
+    \\replaces the text report; with --compare-config it
+    \replaces the difference list.
     \\--chain PATH runs an existing task prolog first. Slurm does not pass arguments,
     \\so a site sets this in a wrapper or in a root-owned eessi-arch-guard.conf.
     \\--timeout SEC bounds the decision. The default is 60 seconds.
@@ -470,6 +477,7 @@ fn installCrashHandlers() void {
 
 // ---- arguments ---------------------------------------------------------
 
+/// Flags `parseArgs` records.
 pub const Args = struct {
     shell: bool = false,
     restore: bool = false,
@@ -477,6 +485,7 @@ pub const Args = struct {
     version: bool = false,
     strict: bool = false,
     dry_run: bool = false,
+    explain: bool = false,
     json: bool = false,
     chain: ?[]const u8 = null,
     timeout: ?[]const u8 = null,
@@ -509,6 +518,7 @@ const cli_spec: argparse.CommandSpec = .{
         .{ .name = "shell" },
         .{ .name = "strict" },
         .{ .name = "dry-run" },
+        .{ .name = "explain" },
         .{ .name = "restore" },
         .{ .name = "json" },
         .{ .name = "chain", .kind = .optional_value },
@@ -548,6 +558,7 @@ pub fn parseArgs(gpa: Allocator, argv: []const []const u8) Allocator.Error!Args 
         .version = p.version_requested,
         .strict = p.seen("strict"),
         .dry_run = p.seen("dry-run"),
+        .explain = p.seen("explain"),
         .json = p.seen("json"),
         .chain = p.value("chain"),
         .timeout = p.value("timeout"),
@@ -673,13 +684,16 @@ pub fn parseTimeout(arena: Allocator, s: []const u8) ?f64 {
 
 // ---- the site configuration --------------------------------------------
 
+/// Flat keys of the site configuration file.
 pub const Settings = std.StringArrayHashMapUnmanaged([]const u8);
 
+/// One variable an `[[env]]` rule sets.
 pub const EnvSet = struct {
     name: []const u8,
     value: []const u8,
 };
 
+/// One `[[env]]` rule: a CPU target, an accelerator target, and the variables it sets or unsets.
 pub const EnvRule = struct {
     target: ?[]const u8 = null,
     accel: ?[]const u8 = null,
@@ -973,6 +987,8 @@ fn chainPathOk(path: []const u8) bool {
     return guard.lmodInvocable(path);
 }
 
+/// The time limit in seconds.
+/// `--timeout` replaces the configuration file, and a value that is not a positive number at most `timeout_max` keeps the earlier limit.
 pub fn resolveTimeout(arena: Allocator, cli_text: ?[]const u8, settings: ?Settings) struct { value: f64, warning: ?[]const u8 } {
     var chosen = default_timeout;
     var warnings: std.ArrayList([]const u8) = .empty;
@@ -1318,6 +1334,7 @@ fn selectorHint(arena: Allocator, settings: Settings, prefix: []const u8, value:
     return arena.print("; nearest known {s} is {s}{s}", .{ kind, prefix, chosen }) catch "";
 }
 
+/// The EESSI CPU target `submit_target.partition.NAME` selects, and `submit_target.constraint.NAME` when `--constraint` is set.
 pub fn submitTarget(arena: Allocator, settings: ?Settings, partition: []const u8, constraint: []const u8, why: *[]const u8) ?[]const u8 {
     if (!submitSelector(partition)) {
         why.* = "--partition needs one safe partition name";
@@ -1983,16 +2000,51 @@ fn runCompare(arena: Allocator, args: Args, env: envmap.Map, argv0: []const u8, 
     return status;
 }
 
-fn realMain(arena: Allocator, argv0: []const u8, argv: []const []const u8, envp: proc.Envp) u8 {
-    const args = parseArgs(arena, argv) catch emergencyExit("MemoryError", "out of memory");
-    emergency_strict = args.strict;
+/// `limitedDryRun` does not write the cache or the restore workspace, and
+/// this path does not run `--chain` or send syslog.
+/// `--shell`, `--dry-run` and `--check-submit` do not change this output:
+/// the mode order runs `--explain` before `--check-submit`, and `--explain`
+/// replaces the decision those other two modes would print.
+fn explainRun(arena: Allocator, argv0: []const u8, args: Args, env: envmap.Map, ctx: *guard.Ctx) u8 {
+    const started_ms = guard.nowMs();
+    const cfg = siteConfig(arena, invokedPath(arena, argv0));
+    if (cfg.warning) |w| writeMessage(arena, 2, w);
+    const t = resolveTimeout(arena, args.timeout, cfg.settings);
+    if (t.warning) |w| writeMessage(arena, 2, w);
+    const deadline_ms = guard.deadlineAfter(started_ms, t.value);
+    startWatchdog(deadline_ms);
+    const decision = guard.limitedDryRun(ctx, env, deadline_ms) catch {
+        ownOutput();
+        emergencyWrite(guard.os_failure.class, guard.os_failure.text);
+        return explain.explainExit(args.strict, .failed);
+    };
+    const recorded = env.get("EESSI_SOFTWARE_SUBDIR") orelse empty;
+    const recorded_accel = env.get("EESSI_ACCEL_SUBDIR") orelse empty;
+    const view = explain.viewOf(decision, recorded, recorded_accel);
+    const body = (if (args.json) explain.renderJson(arena, view) else explain.renderText(arena, view)) catch oom();
+    ownOutput();
+    cli.put(1, body);
+    return explain.explainExit(args.strict, decision.kind);
+}
+
+/// Arm the crash status of a gate command.
+/// `--check-mount` and `--check-revision` exit 1.
+/// `--restore` exits 2, and so does `--check-submit` when it is the mode that runs.
+/// `--explain` is earlier than `--check-submit`, so the two together keep the decision's crash status.
+fn armEmergencyGate(args: Args) void {
     if (args.check_revision or args.check_mount) {
         emergency_gate = true;
         emergency_gate_status = 1;
-    } else if (args.check_submit or args.restore or args.compare_config != null) {
+    } else if (args.restore or (args.check_submit and !args.explain) or args.compare_config != null) {
         emergency_gate = true;
         emergency_gate_status = 2;
     }
+}
+
+fn realMain(arena: Allocator, argv0: []const u8, argv: []const []const u8, envp: proc.Envp) u8 {
+    const args = parseArgs(arena, argv) catch emergencyExit("MemoryError", "out of memory");
+    emergency_strict = args.strict;
+    armEmergencyGate(args);
     if (args.help) {
         cli.put(1, help_text);
         return 0;
@@ -2019,6 +2071,7 @@ fn realMain(arena: Allocator, argv0: []const u8, argv: []const []const u8, envp:
         .json = args.json,
     }, env);
     if (args.check_revision) return sitetools.runRevisionWithRepo(arena, args.stat, args.repo, args.min, args.json);
+    if (args.explain) return explainRun(arena, argv0, args, env, &ctx);
     if (args.compare_config != null and !args.check_submit) return runCompare(arena, args, env, argv0, &ctx);
 
     // The time limit counts from here: it covers the chained prolog and
@@ -2240,11 +2293,11 @@ pub fn main(init: std.process.Init.Minimal) u8 {
     const argv0: []const u8 = if (all.len > 0) all[0] else "";
     const argv = arena.alloc([]const u8, if (all.len > 0) all.len - 1 else 0) catch emergencyExit("MemoryError", "out of memory");
     for (argv, 0..) |*a, i| a.* = all[i + 1];
-    emergency_shell = contains(argv, "--shell") or contains(argv, "--dry-run");
+    emergency_shell = contains(argv, "--shell") or contains(argv, "--dry-run") or contains(argv, "--explain");
     emergency_strict = contains(argv, "--strict");
     emergency_json_shell = contains(argv, "--shell");
     const compare_config = hasOption(argv, "--compare-config");
-    emergency_json = contains(argv, "--json") and !contains(argv, "--dry-run") and !contains(argv, "--check-submit") and !contains(argv, "--check-mount") and !contains(argv, "--check-revision") and !compare_config;
+    emergency_json = contains(argv, "--json") and !contains(argv, "--dry-run") and !contains(argv, "--explain") and !contains(argv, "--check-submit") and !contains(argv, "--check-mount") and !contains(argv, "--check-revision") and !compare_config;
     if (compare_config) {
         emergency_gate = true;
         emergency_gate_status = 2;
@@ -2265,7 +2318,27 @@ test {
     _ = @import("cpuscope_test.zig");
     _ = @import("policy_test.zig");
     _ = @import("measure_test.zig");
+    _ = explain;
     _ = compare;
+}
+
+test "explain replaces check-submit for the crash status" {
+    emergency_gate = false;
+    emergency_gate_status = 1;
+    armEmergencyGate(.{ .explain = true, .check_submit = true, .shell = true, .dry_run = true });
+    try std.testing.expect(!emergency_gate);
+    armEmergencyGate(.{ .check_submit = true });
+    try std.testing.expect(emergency_gate and emergency_gate_status == 2);
+    emergency_gate = false;
+    armEmergencyGate(.{ .explain = true, .restore = true });
+    try std.testing.expect(emergency_gate and emergency_gate_status == 2);
+    emergency_gate = false;
+    armEmergencyGate(.{ .explain = true, .check_mount = true });
+    try std.testing.expect(emergency_gate and emergency_gate_status == 1);
+    emergency_gate = false;
+    armEmergencyGate(.{ .explain = true, .dry_run = true, .shell = true });
+    try std.testing.expect(!emergency_gate);
+    emergency_gate = false;
 }
 
 test "parseArgs" {
@@ -2285,6 +2358,10 @@ test "parseArgs" {
     try std.testing.expectEqualStrings("7", d.timeout.?);
     const e = try parseArgs(gpa, &.{ "--dry-run", "--json" });
     try std.testing.expect(e.dry_run and e.json);
+    const explained = try parseArgs(gpa, &.{ "--explain", "--json" });
+    try std.testing.expect(explained.explain and explained.json and !explained.dry_run);
+    const together = try parseArgs(gpa, &.{ "--explain", "--shell", "--dry-run", "--check-submit", "--strict" });
+    try std.testing.expect(together.explain and together.shell and together.dry_run and together.check_submit and together.strict);
     const f = try parseArgs(gpa, &.{ "--check-submit", "--json", "--partition", "cpu", "--constraint=zen4", "--eb-stack", "/opt/bin/eb-stack" });
     try std.testing.expect(f.check_submit and f.json);
     try std.testing.expectEqualStrings("cpu", f.partition.?);
@@ -2759,6 +2836,7 @@ test "normPath follows posixpath.normpath" {
 pub const RemovedCwd = struct {
     here_z: [sys.path_max:0]u8,
 
+    /// Record the working directory, then remove the directory the process is in.
     pub fn enter() !RemovedCwd {
         var self: RemovedCwd = undefined;
         var buf: [sys.path_max]u8 = undefined;
@@ -2776,6 +2854,7 @@ pub const RemovedCwd = struct {
         return self;
     }
 
+    /// Return to the working directory `enter` recorded.
     pub fn restore(self: *RemovedCwd) void {
         _ = linux.chdir(&self.here_z);
     }

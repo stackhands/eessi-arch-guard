@@ -3,7 +3,7 @@
 eessi-arch-guard \- reload an EESSI module stack that was loaded for another CPU or GPU
 .SH SYNOPSIS
 .B eessi-arch-guard
-[\fB\-\-shell\fR] [\fB\-\-strict\fR] [\fB\-\-dry\-run\fR] [\fB\-\-json\fR]
+[\fB\-\-shell\fR] [\fB\-\-strict\fR] [\fB\-\-dry\-run\fR] [\fB\-\-explain\fR] [\fB\-\-json\fR]
 [\fB\-\-chain\fR \fIPATH\fR] [\fB\-\-timeout\fR \fISEC\fR] [\fB\-\-syslog\fR \fITARGET\fR]
 [\fB\-\-restore\fR]
 .br
@@ -36,10 +36,19 @@ Exit 78 on a failed decision or an unexpected exception.
 \fB\-\-dry\-run\fR
 Evaluate the configuration, chain, probes and decision without writing state.
 .TP
+\fB\-\-explain\fR
+Print the recorded EESSI target, the target detected on this node, and whether
+the guard reloads the module stack or keeps it.
+The explanation writes no cache and no state.
+With \fB\-\-strict\fR a failed decision exits 78.
+Otherwise the explanation exits 0.
+\fB\-\-shell\fR, \fB\-\-dry\-run\fR, and \fB\-\-check\-submit\fR leave that explanation in place.
+.TP
 \fB\-\-json\fR
 Print one line of JSON with schema_version 1.
 On a decision run it replaces prolog or shell lines.
 With \fB\-\-dry\-run\fR it also carries the diagnostic keys.
+With \fB\-\-explain\fR it prints the explanation.
 With \fB\-\-check\-submit\fR it replaces the text summary.
 With \fB\-\-check\-mount\fR and \fB\-\-check\-revision\fR it replaces the text report.
 With \fB\-\-compare\-config\fR it replaces the difference list.
