@@ -44,6 +44,38 @@ fn addScoutTlc(
     step.dependOn(&run.step);
 }
 
+// FuzzInputs and SyslogHost import ComparatorChallenges.Model.
+// lake lean builds that import. Plain lean does not search the package.
+fn addLakeLean(b: *std.Build, step: *std.Build.Step, pin: *std.Build.Step, file: []const u8) void {
+    const run = b.addSystemCommand(&.{ "lake", "lean", file });
+    run.setCwd(b.path("formal"));
+    run.has_side_effects = true;
+    run.step.dependOn(pin);
+    run.expectExitCode(0);
+    step.dependOn(&run.step);
+}
+
+fn guardModule(
+    b: *std.Build,
+    root: []const u8,
+    target: std.Build.ResolvedTarget,
+    optimize: std.builtin.Optimize,
+    strip: bool,
+    options_mod: *std.Build.Module,
+) *std.Build.Module {
+    const common = b.dependency("zig_common", .{ .target = target, .optimize = optimize });
+    return b.createModule(.{
+        .root_source_file = b.path(root),
+        .target = target,
+        .optimize = optimize,
+        .strip = strip,
+        .imports = &.{
+            .{ .name = "zig_common", .module = common.module("zig_common") },
+            .{ .name = "build_options", .module = options_mod },
+        },
+    });
+}
+
 const zon = @import("build.zig.zon");
 
 /// The static binary, stripped unless built for debugging, with the
@@ -265,8 +297,123 @@ pub fn build(b: *std.Build) void {
     addScoutTlc(b, formal, tla_jar, "formal/StatxWait.tla", "formal/StatxWait-broken-close.cfg", ".zig-cache/tlc-statx-wait-close", 12, "Invariant ClosedAfterSignal is violated");
     addScoutTlc(b, formal, tla_jar, "formal/StatxWait.tla", "formal/StatxWait-broken-type.cfg", ".zig-cache/tlc-statx-wait-type", 12, "Invariant TypeOK is violated");
 
+    for ([_][]const u8{ "FuzzInputs.lean", "ComparatorChallenges/Model.lean", "ComparatorChallenges/FuzzStep.lean", "ComparatorChallenges/Cgroup.lean", "ComparatorChallenges/Config.lean", "ComparatorChallenges/Syslog.lean", "ComparatorChallenges/Text.lean", "SyslogHost.lean", "ComparatorChallenges/SyslogHost.lean" }) |file| {
+        addLakeLean(b, formal, &lean_pin.step, file);
+    }
+    addScoutLean(b, formal, &lean_pin.step, "broken/FuzzStepSafe.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/FuzzStepBounded.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/DebugLaneTraces.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/CgroupEscapeRefused.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/CgroupInsideClimb.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/CpuIdsBelowMax.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/TimeoutInRange.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/ArgsLastValue.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/ConfigStopsAtSection.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/SyslogRoundTrip.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/PenCanonical.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/CompactIdempotent.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/CommasThenCompact.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/EnvFirstWins.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/LinesHaveNoEnd.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/LowerIdempotent.lean", true);
+    addScoutTlc(b, formal, tla_jar, "formal/FuzzInputs.tla", "formal/FuzzInputs.cfg", ".zig-cache/tlc-fuzz-inputs", 0, "No error has been found.");
+    addScoutTlc(b, formal, tla_jar, "formal/FuzzInputs.tla", "formal/FuzzInputs-broken-type.cfg", ".zig-cache/tlc-fuzz-inputs-type", 12, "Invariant TypeOK is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/FuzzInputs.tla", "formal/FuzzInputs-broken-safe.cfg", ".zig-cache/tlc-fuzz-inputs-safe", 12, "Invariant FuzzUsesSafe is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/FuzzInputs.tla", "formal/FuzzInputs-broken-bound.cfg", ".zig-cache/tlc-fuzz-inputs-bound", 12, "Invariant FuzzBounded is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/FuzzInputs.tla", "formal/FuzzInputs-broken-debug.cfg", ".zig-cache/tlc-fuzz-inputs-debug", 12, "Invariant DebugLaneTraced is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/FuzzInputs.tla", "formal/FuzzInputs-broken-escape.cfg", ".zig-cache/tlc-fuzz-inputs-escape", 12, "Invariant CgroupStaysInside is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/FuzzInputs.tla", "formal/FuzzInputs-broken-climb.cfg", ".zig-cache/tlc-fuzz-inputs-climb", 12, "Invariant CgroupClimbKept is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/FuzzInputs.tla", "formal/FuzzInputs-broken-cpu.cfg", ".zig-cache/tlc-fuzz-inputs-cpu", 12, "Invariant CpuIdsBounded is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/FuzzInputs.tla", "formal/FuzzInputs-broken-timeout.cfg", ".zig-cache/tlc-fuzz-inputs-timeout", 12, "Invariant TimeoutPositive is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/FuzzInputs.tla", "formal/FuzzInputs-broken-args.cfg", ".zig-cache/tlc-fuzz-inputs-args", 12, "Invariant ArgsLastWins is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/FuzzInputs.tla", "formal/FuzzInputs-broken-config.cfg", ".zig-cache/tlc-fuzz-inputs-config", 12, "Invariant ConfigStops is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/FuzzInputs.tla", "formal/FuzzInputs-broken-syslog.cfg", ".zig-cache/tlc-fuzz-inputs-syslog", 12, "Invariant SyslogRoundTrips is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/FuzzInputs.tla", "formal/FuzzInputs-broken-pen.cfg", ".zig-cache/tlc-fuzz-inputs-pen", 12, "Invariant PenCanonical is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/FuzzInputs.tla", "formal/FuzzInputs-broken-json.cfg", ".zig-cache/tlc-fuzz-inputs-json", 12, "Invariant JsonCompact is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/FuzzInputs.tla", "formal/FuzzInputs-broken-env.cfg", ".zig-cache/tlc-fuzz-inputs-env", 12, "Invariant EnvFirstWins is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/FuzzInputs.tla", "formal/FuzzInputs-broken-lines.cfg", ".zig-cache/tlc-fuzz-inputs-lines", 12, "Invariant LinesSplit is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/FuzzInputs.tla", "formal/FuzzInputs-broken-lower.cfg", ".zig-cache/tlc-fuzz-inputs-lower", 12, "Invariant LowerMaps is violated");
+
+    addScoutLean(b, formal, &lean_pin.step, "broken/ReversibleHost.lean", true);
+    addScoutTlc(b, formal, tla_jar, "formal/SyslogHost.tla", "formal/SyslogHost.cfg", ".zig-cache/tlc-syslog-host", 0, "No error has been found.");
+    addScoutTlc(b, formal, tla_jar, "formal/SyslogHost.tla", "formal/SyslogHost-broken-keep.cfg", ".zig-cache/tlc-syslog-host-keep", 12, "Invariant HostReversible is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/SyslogHost.tla", "formal/SyslogHost-broken-type.cfg", ".zig-cache/tlc-syslog-host-type", 12, "Invariant TypeOK is violated");
+
+    const comparator_mode = b.option([]const u8, "comparator-mode", "auto, comparator or fallback") orelse "auto";
+    if (!std.mem.eql(u8, comparator_mode, "auto") and !std.mem.eql(u8, comparator_mode, "comparator") and !std.mem.eql(u8, comparator_mode, "fallback")) {
+        std.debug.print("-Dcomparator-mode must be auto, comparator or fallback, found {s}\n", .{comparator_mode});
+        std.process.exit(1);
+    }
+    const comparator_mod = b.createModule(.{
+        .root_source_file = b.path("formal/comparator_check.zig"),
+        .target = b.graph.host,
+        .optimize = .ReleaseSafe,
+    });
+    const comparator_exe = b.addExecutable(.{ .name = "comparator-check", .root_module = comparator_mod });
+    const comparator_run = b.addRunArtifact(comparator_exe);
+    comparator_run.addArg(comparator_mode);
+    comparator_run.setCwd(b.path("formal"));
+    comparator_run.has_side_effects = true;
+    comparator_run.expectExitCode(0);
+    comparator_run.step.dependOn(&lean_pin.step);
+    const comparator_unit = b.addRunArtifact(b.addTest(.{ .root_module = comparator_mod }));
+    const comparator = b.step("comparator", "Check the Lean 4 solutions against formal/ComparatorChallenges/");
+    comparator.dependOn(&comparator_unit.step);
+    comparator.dependOn(&comparator_run.step);
+    formal.dependOn(comparator);
+
+    const fuzz_replay = b.addTest(.{ .root_module = guardModule(b, "zig/fuzz_test.zig", target, optimize, strip, options.createModule()) });
+
+    // Debug mode in Zig 0.17.1 can stop the fuzzer with "pcs_len was zero",
+    // so the fuzz tests are compiled in safe optimization.
+    const fuzz_tests = b.addTest(.{ .root_module = guardModule(b, "zig/fuzz_test.zig", target, .ReleaseSafe, false, options.createModule()) });
+    const run_fuzz_tests = b.addRunArtifact(fuzz_tests);
+    b.step("fuzz-tests", "Run the fuzz tests in safe optimization, fuzzing under --fuzz").dependOn(&run_fuzz_tests.step);
+
+    const fuzz_limit = b.option(u32, "fuzz-limit", "Iterations of zig build fuzz, from 1 to 1000000") orelse 1000;
+    if (fuzz_limit == 0 or fuzz_limit > 1_000_000) {
+        std.debug.print("-Dfuzz-limit must be from 1 to 1000000, found {d}\n", .{fuzz_limit});
+        std.process.exit(1);
+    }
+    // Zig 0.17.1 hides -Doptimize when preferred_optimize_mode is set.
+    // --release=safe selects that preferred mode, which is safe.
+    // The same compiler prints a fuzz crash and still exits 0, so fuzz-gate
+    // watches the command output.
+    const gate_mod = b.createModule(.{
+        .root_source_file = b.path("zig/fuzz_gate.zig"),
+        .target = b.graph.host,
+        .optimize = .ReleaseSafe,
+    });
+    const fuzz_run = b.addRunArtifact(b.addExecutable(.{ .name = "fuzz-gate", .root_module = gate_mod }));
+    fuzz_run.addArg(b.graph.zig_exe);
+    fuzz_run.addArg("build");
+    fuzz_run.addArg("fuzz-tests");
+    fuzz_run.addArg("--release=safe");
+    fuzz_run.addArg(b.fmt("--fuzz={d}", .{fuzz_limit}));
+    fuzz_run.addArg("--summary");
+    fuzz_run.addArg("all");
+    if (!target.query.isNative()) {
+        const triple = target.result.zigTriple(b.allocator) catch @panic("out of memory");
+        fuzz_run.addArg(b.fmt("-Dtarget={s}", .{triple}));
+    }
+    fuzz_run.setCwd(b.path("."));
+    fuzz_run.has_side_effects = true;
+    fuzz_run.expectExitCode(0);
+    const fuzz = b.step("fuzz", "Fuzz the eessi-arch-guard parsers in safe optimization with a bounded --fuzz limit");
+    fuzz.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = gate_mod })).step);
+    fuzz.dependOn(&fuzz_run.step);
+
+    // Error return traces and SafeAllocator allocation traces are kept
+    // only in an unstripped Debug build.
+    const debug_unit = b.addTest(.{ .root_module = guardModule(b, "zig/main.zig", target, .debug, false, options.createModule()) });
+    const unit_debug = b.step("unit-debug", "Run the Zig unit tests in an unstripped Debug build that keeps error and allocation traces");
+    unit_debug.dependOn(&b.addRunArtifact(debug_unit).step);
+
     const test_step = b.step("test", "Run the Zig unit tests and the mount and revision checks");
     test_step.dependOn(&b.addRunArtifact(unit).step);
+    test_step.dependOn(&b.addRunArtifact(fuzz_replay).step);
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = gate_mod })).step);
+    test_step.dependOn(unit_debug);
     addCheckJson(b, exe, test_step);
     addHelpQuote(b, target, optimize, exe, test_step);
 

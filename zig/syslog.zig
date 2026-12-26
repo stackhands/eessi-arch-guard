@@ -52,9 +52,15 @@ fn splitHostPort(addr: []const u8) ?struct { host: []const u8, port: u16 } {
     for (port_s) |c| if (!std.ascii.isDigit(c)) return null;
     const port = std.fmt.parseInt(u16, port_s, 10) catch return null;
     if (port == 0) return null;
+    // formatTarget wraps a host that contains ':' in brackets.
+    // The bracket form ends the host at the first ']'.
+    // A host with both characters cannot be parsed back.
+    if (std.mem.findScalar(u8, host, ':') != null and std.mem.findScalar(u8, host, ']') != null) return null;
     return .{ .host = host, .port = port };
 }
 
+/// A syslog target parsed from `raw`, or null when `raw` is not one.
+/// A UDP or TCP host that contains both `:` and `]` is refused.
 pub fn parseTarget(raw: []const u8) ?Target {
     const s = text.pyStrip(raw);
     if (s.len == 0 or text.hasLineBreakOrNul(s)) return null;
@@ -498,6 +504,24 @@ test "formatRfc5424 escapes structured data values and uses configured PEN" {
     try std.testing.expectEqualStrings("18446744073709551616", parsePen(a, "18446744073709551616").?);
     try std.testing.expectEqualStrings("99999999999999999999", parsePen(a, "99999999999999999999").?);
     try std.testing.expect(parsePen(a, "100000000000000000000") == null);
+}
+
+test "parseTarget refuses a host that contains both a colon and a closing bracket" {
+    try std.testing.expect(parseTarget("udp://a]b::5") == null);
+    try std.testing.expect(parseTarget("tcp://a]b::5") == null);
+    try std.testing.expect(parseTarget("tcp://:1]:5") == null);
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const bracket = parseTarget("udp://a]b:5").?;
+    try std.testing.expectEqualStrings("a]b", bracket.host_or_path);
+    try std.testing.expectEqualStrings("udp://a]b:5", formatTarget(a, bracket).?);
+    const colon = parseTarget("udp://::1:514").?;
+    try std.testing.expectEqualStrings("::1", colon.host_or_path);
+    try std.testing.expectEqualStrings("udp://[::1]:514", formatTarget(a, colon).?);
+    const plain = parseTarget("udp://log.example:514").?;
+    try std.testing.expectEqualStrings("log.example", plain.host_or_path);
+    try std.testing.expectEqualStrings("udp://log.example:514", formatTarget(a, plain).?);
 }
 
 test "formatTarget preserves brackets around IPv6 hosts" {

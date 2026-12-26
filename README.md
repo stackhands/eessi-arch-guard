@@ -130,8 +130,11 @@ The worked install, the config file, and the failure messages are in `docs/`.
 Zig 0.17.1 builds and tests the binary; the suite under `tests/` is Python 3.9 or newer and runs the binary as a black box.
 
 ```console
-zig fmt --check build.zig build.zig.zon zig tests
+zig fmt --check build.zig build.zig.zon zig tests formal/comparator_check.zig
 zig build test
+zig build unit-debug
+zig build fuzz
+zig build comparator
 zig build -Drelease=true
 python3 -m pip install ruff jsonschema
 ruff check src tests share
@@ -139,6 +142,10 @@ zig build suite -Drelease=true
 zig build formal -Dtla2tools=/path/to/tla2tools.jar
 ```
 
+`zig build fuzz` runs the fuzz tests of the parsers in safe optimization, bounded by `-Dfuzz-limit`.
+Zig 0.17.1 prints a fuzz crash and still exits 0, so that step fails when the output names a crash.
+`zig build unit-debug` runs the unit tests in an unstripped Debug build that keeps error and allocation traces.
+`zig build comparator` checks the Lean 4 theorems of `formal/FuzzInputs.lean` and `formal/SyslogHost.lean` against `formal/ComparatorChallenges/`.
 `zig build formal` checks the Lean 4 proofs in `formal/`.
 It also checks the Temporal Logic of Actions models there.
 Each broken variant must fail.

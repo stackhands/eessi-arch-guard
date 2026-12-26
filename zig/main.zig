@@ -2318,6 +2318,7 @@ test {
     _ = @import("cpuscope_test.zig");
     _ = @import("policy_test.zig");
     _ = @import("measure_test.zig");
+    _ = @import("fuzz_test.zig");
     _ = explain;
     _ = compare;
 }

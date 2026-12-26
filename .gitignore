@@ -11,6 +11,7 @@ src/eessi-arch-guard.conf
 .zig-cache/
 zig-out/
 formal/*_TTrace_*
+/formal/.lake/
 /states/
 zig-pkg/
 
