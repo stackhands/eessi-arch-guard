@@ -1,3 +1,40 @@
+{% if api_path is defined %}
+<link rel="canonical" href="https://stackhands.github.io/eessi-arch-guard/{{ api_path }}">
+{% if not api_description %}
+<meta name="description" content="Check whether EESSI modules loaded at submission match the compute node. Reload the selected modules for its CPU or GPU before the task starts.">
+{% endif %}
+<meta property="og:url" content="https://stackhands.github.io/eessi-arch-guard/{{ api_path }}">
+<meta property="og:type" content="website">
+<meta property="og:title" content="{{ api_title or 'eessi-arch-guard Zig API' }}">
+<meta property="og:description" content="{{ api_description or 'Check whether EESSI modules loaded at submission match the compute node. Reload the selected modules for its CPU or GPU before the task starts.' }}">
+<meta property="og:image" content="https://stackhands.github.io/eessi-arch-guard/_static/preview.png">
+<meta property="og:image:alt" content="eessi-arch-guard Zig API">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://stackhands.github.io/eessi-arch-guard/_static/preview.png">
+<meta name="twitter:image:alt" content="eessi-arch-guard Zig API">
+{% else %}
+{% if pagename in ("search", "genindex", "py-modindex") %}
+  {% include "components/meta-opengraph.html" %}
+{% endif %}
+<meta name="twitter:image" content="{{ (meta.cover or meta.image)|e }}">
+{% if pagename == "index" %}
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="eessi-arch-guard documentation">
+<meta name="twitter:image:alt" content="eessi-arch-guard documentation">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareSourceCode",
+  "name": "eessi-arch-guard",
+  "description": "Check whether EESSI modules loaded at submission match the compute node. Reload the selected modules for its CPU or GPU before the task starts.",
+  "url": "https://stackhands.github.io/eessi-arch-guard/",
+  "image": "https://stackhands.github.io/eessi-arch-guard/_static/preview.png",
+  "codeRepository": "https://github.com/stackhands/eessi-arch-guard"
+}
+</script>
+{% endif %}
+{% endif %}
 <!-- antics:begin -->
 <script defer src="https://antics-api.turtletech.us/antics.js" data-token="832f3304a2a54f98a6b956d9e1c801ba" data-errors="true"></script>
 <script>window.antics=window.antics||{event:function(){}};document.addEventListener('click',function(e){var a=e.target.closest('a');if(a&&a.hostname&&a.hostname!==location.hostname)antics.event('Outbound Link',{url:a.href});});</script>
