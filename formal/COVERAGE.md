@@ -438,3 +438,44 @@ The model checker reports a violation of `ClosedAfterSignal`.
 `formal/StatxWait-broken-type.cfg` sets `CorruptType` to `TRUE`.
 The model checker reports a violation of `TypeOK`.
 `RecvOnlyWhenReady`, `WaitBounded`, `WatchedStatSignals`, `CompareExits2`, `PlainDiesByTerm`, `UnmatchedStaysQuiet`, `HandoffBounded`, `ReapBounded`, `HangDropsListener` and `ClosedAfterSignal` hold on that run.
+
+`formal/FuzzInputs.lean` covers the `fuzz` and `unit-debug` steps in `build.zig`.
+It also covers `confinedDir`, `cgroupCpusFrom` and `parseCpuSpec` in `zig/guard.zig`.
+`cpu_ids_below_max` says every accepted CPU id is below `cpu_id_max`.
+A hex mask whose bits include `cpu_id_max` is refused by `parseCpuSpec`.
+A structured mask draw that leaves out a bit past `cpu_id_max` keeps the in-range bits.
+The oracle refuses the piece when either draw is even and at or past `cpu_id_max`.
+`formal/FuzzInputs.lean` covers `parseTimeout`, `parseArgs` and `parseConfigBytes` in `zig/main.zig`.
+It covers `parseTarget` and `parsePen` in `zig/syslog.zig`.
+It covers `compactJsonLine` and `pythonJsonCommas` in `zig/jsonline.zig`.
+It covers `fromEnvp` in `zig/envmap.zig`, `splitLines` in `zig/text.zig` and `lower` in `zig/pylower.zig`.
+The shared model is `formal/ComparatorChallenges/Model.lean`.
+`formal/ComparatorChallenges/` states each of the 16 theorems in `formal/FuzzInputs.lean` as a challenge.
+Sixteen files in `formal/broken` each change that model and keep one theorem as it is.
+`lean` must reject each of them.
+The Temporal Logic of Actions model `formal/FuzzInputs.tla` covers the same steps and parsers.
+Each probe chooses one bounded input and computes that parser's result from the input.
+`TypeOK` lists the values each variable takes.
+`formal/FuzzInputs.cfg` generates 1173 states and finds 587 distinct states.
+Each of its 16 properties has a broken config that changes the modeled step and violates that property.
+`zig/fuzz_gate.zig` fails `zig build fuzz` when Zig 0.17.1 prints a fuzz crash and still exits 0.
+
+`formal/SyslogHost.lean` covers `splitHostPort` and `formatTarget` in `zig/syslog.zig`.
+`reversible_host` says `acceptHost` holds exactly when the host is not `both`.
+`both` is a host that contains `:` and `]`.
+`formatTarget` wraps a host that contains `:` in brackets, and the first `]` ends that host.
+`formal/ComparatorChallenges/SyslogHost.lean` states `reversible_host` as a challenge against `formal/SyslogHost.lean`.
+`formal/broken/ReversibleHost.lean` keeps `reversible_host` word for word and accepts `both`.
+Lean rejects that claim.
+The Temporal Logic of Actions model `formal/SyslogHost.tla` covers the same two functions.
+`TypeOK` requires every variable to stay in its declared set.
+`HostReversible` requires the host `both` to be refused and every other host to be accepted.
+`formal/SyslogHost.cfg` sets `KeepBoth` and `TypeBroken` to `FALSE`.
+The model checker generates 9 states and finds 5 distinct states.
+It finds no error.
+`formal/SyslogHost-broken-keep.cfg` sets `KeepBoth` to `TRUE`.
+The host `both` is then labeled `accepted`.
+The model checker reports a violation of `HostReversible`.
+`formal/SyslogHost-broken-type.cfg` sets `TypeBroken` to `TRUE`.
+The initial phase is `lost`.
+The model checker reports a violation of `TypeOK`.

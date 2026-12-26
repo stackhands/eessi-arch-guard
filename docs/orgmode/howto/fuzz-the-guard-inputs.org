@@ -1,0 +1,57 @@
+#+TITLE: Fuzz the guard inputs
+#+OPTIONS: toc:nil todo:nil num:nil author:nil title:nil
+#+STARTUP: content
+
+* Fuzz the guard inputs
+
+Use this to run the fuzz tests of eessi-arch-guard.
+The tests feed bytes and structured inputs to the argument, time limit and configuration parsers.
+They also feed the CPU set, cgroup and cpuinfo readers, the syslog target and PEN readers, and the JSON line helpers.
+The environment map, the line splitter and the lower-casing of cpuinfo field names have targets of their own.
+Every test that opens a path keeps that path inside its scratch tree.
+
+** Steps
+
+1. Run the bounded fuzz step:
+
+   #+begin_src sh
+   zig build fuzz
+   #+end_src
+
+The step compiles the fuzz tests in =safe= optimization and passes =--fuzz=1000=.
+=-Dfuzz-limit=N= changes that limit, from 1 to 1000000.
+Zig 0.17.1 prints a fuzz crash and still exits 0.
+=zig/fuzz_gate.zig= reads that output and fails the step when it names a crash.
+
+2. Run each fuzz test once over its corpus:
+
+   #+begin_src sh
+   zig build test
+   #+end_src
+
+The seed inputs are in =zig/fuzz_corpus/=, each framed the way =std.testing.Smith= reads it.
+=staysInside= in =zig/fuzz_scratch.zig= refuses a NUL byte and an absolute path.
+It also refuses a =..= that leaves the scratch root and a symbolic link.
+A symbolic link to =/= stays outside the scratch tree.
+=zig/fuzz_corpus/cgroup-climb.txt= holds a cgroup path that climbs out of the cgroup root.
+=cgroupCpusFrom= refuses that path.
+=zig/fuzz_corpus/syslog-bracket.bin= holds a UDP host that contains both a colon and a closing bracket.
+=parseTarget= refuses that host.
+=zig/fuzz_corpus/cpu-mask-past.bin= draws an even bit past =cpu_id_max=.
+That mask names bit =cpu_id_max=, and =parseCpuSpec= refuses it.
+=zig/fuzz_corpus/cpu-mask-clipped.bin= draws an odd bit past =cpu_id_max=.
+That mask leaves the bit out, and =parseCpuSpec= keeps the in-range bits.
+
+3. Run the unit tests in Debug:
+
+   #+begin_src sh
+   zig build unit-debug
+   #+end_src
+
+The Debug lane builds the unit tests without stripping, so an error keeps its return trace and an allocation keeps its stack trace.
+
+4. Check the Lean 4 theorems against their challenge statements:
+
+   #+begin_src sh
+   zig build comparator
+   #+end_src

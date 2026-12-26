@@ -1,0 +1,16 @@
+{
+  "challenge_module": "ComparatorChallenges.Cgroup",
+  "solution_module": "FuzzInputs",
+  "theorem_names": [
+    "cgroup_escape_refused",
+    "cgroup_inside_climb_kept",
+    "cpu_ids_below_max"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ],
+  "enable_nanoda": false
+}

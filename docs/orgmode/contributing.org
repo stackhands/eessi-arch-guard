@@ -28,6 +28,9 @@ With Zig 0.17.1, from the top of the repository:
 
 #+begin_src bash
 zig build test
+zig build unit-debug
+zig build fuzz
+zig build comparator
 zig build -Drelease=true
 python3 -m pip install setuptools
 python3 setup.py build_ext --inplace
@@ -41,11 +44,14 @@ On a free-threaded Python it builds a plain extension; on any other it builds ag
 =docs/examples/check_install.sh= builds a wheel for =$PYTHON=, installs it, and runs the entry points; =tools/check_wheel.py --local= checks it, accepting the =linux_ARCH= platform tag of a wheel built outside a manylinux image.
 
 =zig build test= runs the unit tests of the binary.
+=zig build fuzz= runs the fuzz tests of the parsers in safe optimization, bounded by =-Dfuzz-limit=.
+=zig build unit-debug= runs the unit tests in an unstripped Debug build that keeps error and allocation traces.
+=zig build comparator= checks the Lean 4 theorems of =formal/FuzzInputs.lean= and =formal/SyslogHost.lean= against =formal/ComparatorChallenges/=.
 The suite under =tests/= is Python 3.9 or newer and runs the binary as a black box.
 =zig build suite -Drelease=true= builds the release binary and runs it.
 A test that pins a whole output compares it with a file under =tests/golden/=; =RECORD=1= rewrites those files from the binary, and the diff is the review.
 The sudo-using tests need passwordless =sudo=: they put a root-owned configuration file beside the binary.
-CI also runs =ruff check src tests= and =zig fmt --check build.zig build.zig.zon zig tests=.
+CI also runs =ruff check src tests= and =zig fmt --check build.zig build.zig.zon zig tests formal/comparator_check.zig=.
 =zig build formal -Dtla2tools=/path/to/tla2tools.jar= checks the Lean 4 proofs in =formal/=.
 It also checks the Temporal Logic of Actions models there.
 Each broken variant must fail.

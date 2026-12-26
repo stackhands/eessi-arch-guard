@@ -22,7 +22,7 @@ jobs:
         with:
           version: 0.17.1
           use-cache: true
-      - run: zig fmt --check build.zig build.zig.zon zig tests
+      - run: zig fmt --check build.zig build.zig.zon zig tests formal/comparator_check.zig
       - run: zig build test --summary all
       - run: zig build -Drelease=true
       - name: build.zig.zon's version and -Dcommit reach --version

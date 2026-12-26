@@ -739,10 +739,44 @@ fn hasCgroupController(controllers: []const u8, wanted: []const u8) bool {
     return false;
 }
 
+/// The directory that `rel` names under `base`, with empty, `.` and `..`
+/// components resolved. Null when a `..` climbs above `base` or `rel` holds
+/// a NUL byte.
+fn confinedDir(arena: Allocator, base: []const u8, rel: []const u8) ?[]const u8 {
+    if (std.mem.findScalar(u8, rel, 0) != null) return null;
+    var kept: std.ArrayList([]const u8) = .empty;
+    var it = std.mem.splitScalar(u8, rel, '/');
+    while (it.next()) |part| {
+        if (part.len == 0 or std.mem.eql(u8, part, ".")) continue;
+        if (std.mem.eql(u8, part, "..")) {
+            if (kept.items.len == 0) return null;
+            _ = kept.pop();
+            continue;
+        }
+        kept.append(arena, part) catch return null;
+    }
+    const root = trimMount(base);
+    var out: std.ArrayList(u8) = .empty;
+    if (!std.mem.eql(u8, root, "/")) out.appendSlice(arena, root) catch return null;
+    for (kept.items) |part| {
+        out.append(arena, '/') catch return null;
+        out.appendSlice(arena, part) catch return null;
+    }
+    if (out.items.len == 0) return "/";
+    return out.items;
+}
+
+/// True when a component of `path` is `..` or `path` holds a NUL byte.
+fn climbsOut(path: []const u8) bool {
+    if (std.mem.findScalar(u8, path, 0) != null) return true;
+    var it = std.mem.splitScalar(u8, path, '/');
+    while (it.next()) |part| if (std.mem.eql(u8, part, "..")) return true;
+    return false;
+}
+
 fn cgroupDirectoriesFrom(arena: Allocator, cgroup_text: []const u8, cgroup_root: []const u8) []const []const u8 {
     const trimmed_root = std.mem.trimEnd(u8, cgroup_root, "/");
     const root = if (trimmed_root.len == 0) "/" else trimmed_root;
-    const base = if (std.mem.eql(u8, root, "/")) "" else root;
     var dirs: std.ArrayList([]const u8) = .empty;
     var it = std.mem.splitScalar(u8, cgroup_text, '\n');
     while (it.next()) |raw_line| {
@@ -757,12 +791,14 @@ fn cgroupDirectoriesFrom(arena: Allocator, cgroup_text: []const u8, cgroup_root:
         }
         const rel = if (std.mem.eql(u8, path, "/")) "" else path;
         if (std.mem.eql(u8, hier, "0") and controllers.len == 0) {
-            const full = std.fmt.allocPrint(arena, "{s}{s}", .{ base, rel }) catch return &.{};
-            dirs.append(arena, if (full.len == 0) "/" else full) catch return &.{};
+            const full = confinedDir(arena, root, rel) orelse continue;
+            dirs.append(arena, full) catch return &.{};
         } else if (hasCgroupController(controllers, "cpuset")) {
-            dirs.append(arena, std.fmt.allocPrint(arena, "{s}/cpuset{s}", .{ base, rel }) catch return &.{}) catch return &.{};
-            const full = std.fmt.allocPrint(arena, "{s}{s}", .{ base, rel }) catch return &.{};
-            dirs.append(arena, if (full.len == 0) "/" else full) catch return &.{};
+            const cpuset_root = if (std.mem.eql(u8, root, "/")) "/cpuset" else std.fmt.allocPrint(arena, "{s}/cpuset", .{root}) catch return &.{};
+            const cpuset_dir = confinedDir(arena, cpuset_root, rel) orelse continue;
+            const full = confinedDir(arena, root, rel) orelse continue;
+            dirs.append(arena, cpuset_dir) catch return &.{};
+            dirs.append(arena, full) catch return &.{};
         }
     }
     return dirs.items;
@@ -862,17 +898,6 @@ fn mountRel(mount_root: []const u8, cgroup_path: []const u8) ?[]const u8 {
     return null;
 }
 
-fn joinMount(arena: Allocator, point: []const u8, rel: []const u8) ?[]const u8 {
-    const base = trimMount(point);
-    if (rel.len == 0) return base;
-    if (std.mem.eql(u8, base, "/")) {
-        if (rel[0] == '/') return rel;
-        return std.fmt.allocPrint(arena, "/{s}", .{rel}) catch null;
-    }
-    if (rel[0] == '/') return std.fmt.allocPrint(arena, "{s}{s}", .{ base, rel }) catch null;
-    return std.fmt.allocPrint(arena, "{s}/{s}", .{ base, rel }) catch null;
-}
-
 fn parseCgroupMounts(arena: Allocator, mount_text: []const u8) ?[]const CgroupMount {
     var mounts: std.ArrayList(CgroupMount) = .empty;
     const sep = common.simd.Finder.init(" - ");
@@ -943,7 +968,7 @@ fn tryCgroupMounts(
         }
         usable = true;
         const rel = mountRel(mount.root, cgroup_path) orelse continue;
-        const directory = joinMount(arena, mount.point, rel) orelse return null;
+        const directory = confinedDir(arena, mount.point, rel) orelse continue;
         if (walkCpuset(arena, directory, trimMount(mount.point))) |set| {
             hit.set = set;
             return hit;
@@ -956,6 +981,7 @@ fn tryCgroupMounts(
 /// The cgroup v2 boundary: at most 64 parents, and the directory stays
 /// equal to `root` or inside `root` + "/". `root` "/" allows any absolute path.
 fn walkCpuset(arena: Allocator, start: []const u8, root: []const u8) ?CpuSet {
+    if (climbsOut(start)) return null;
     var directory = start;
     var hop: usize = 0;
     while (hop < 64 and (std.mem.eql(u8, directory, root) or std.mem.startsWith(u8, directory, root) and (std.mem.eql(u8, root, "/") or directory[root.len] == '/'))) : (hop += 1) {
@@ -1007,6 +1033,10 @@ fn cgroupCpusMounted(
     return null;
 }
 
+/// The cpuset of the cgroup named by `proc_cgroup_path`, read under `cgroup_root`.
+/// A NUL byte is refused.
+/// A `..` that climbs above the cgroup root or the cgroup mount is refused.
+/// A `..` that stays inside that root is resolved.
 pub fn cgroupCpusFrom(arena: Allocator, proc_cgroup_path: []const u8, cgroup_root: []const u8) ?CpuSet {
     const trimmed_root = std.mem.trimEnd(u8, cgroup_root, "/");
     const root = if (trimmed_root.len == 0) "/" else trimmed_root;
@@ -3649,6 +3679,39 @@ test "missing cpuset controller is not a cpuset" {
     try std.testing.expect(cgroupCpusFrom(a, proc_file, cg) == null);
 }
 
+fn rewriteUnder(arena: Allocator, path: []const u8, data: []const u8) !void {
+    var zb: [sys.path_max:0]u8 = undefined;
+    _ = linux.unlinkat(fsx.cwd, (try sys.z(&zb, path)).ptr, 0);
+    try writeUnder(arena, path, data);
+}
+
+test "cgroupCpusFrom refuses a cgroup path that climbs out of its root" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const base = try cgroupFixture(a, "climb");
+    defer fsx.deleteTree(a, fsx.cwd, base) catch {};
+    const proc_dir = try std.fmt.allocPrint(a, "{s}/proc/self", .{base});
+    const cg = try std.fmt.allocPrint(a, "{s}/sys/fs/cgroup", .{base});
+    const outside = try std.fmt.allocPrint(a, "{s}/sys/fs/outside", .{base});
+    const proc_file = try std.fmt.allocPrint(a, "{s}/cgroup", .{proc_dir});
+    const mount_file = try std.fmt.allocPrint(a, "{s}/mountinfo", .{proc_dir});
+    try writeUnder(a, proc_file, "0::/../outside\n");
+    try writeUnder(a, try std.fmt.allocPrint(a, "{s}/cpuset.cpus.effective", .{outside}), "9\n");
+    try writeUnder(a, try std.fmt.allocPrint(a, "{s}/cpuset.cpus.effective", .{cg}), "0-3\n");
+    try std.testing.expect(cgroupCpusFrom(a, proc_file, cg) == null);
+    const mi = try std.fmt.allocPrint(a, "40 20 0:40 / {s} rw - cgroup2 cgroup2 rw\n", .{cg});
+    try writeUnder(a, mount_file, mi);
+    try std.testing.expect(cgroupCpusFrom(a, proc_file, cg) == null);
+    try rewriteUnder(a, proc_file, "0::/job/../task\n");
+    try writeUnder(a, try std.fmt.allocPrint(a, "{s}/task/cpuset.cpus.effective", .{cg}), "5\n");
+    try expectCpus(cgroupCpusFrom(a, proc_file, cg), &.{5});
+    try std.testing.expectEqualStrings(try std.fmt.allocPrint(a, "{s}/task", .{cg}), confinedDir(a, cg, "/job/./../task").?);
+    try std.testing.expect(confinedDir(a, cg, "/job/../../outside") == null);
+    try std.testing.expect(confinedDir(a, cg, "/job\x00") == null);
+    try std.testing.expect(walkCpuset(a, try std.fmt.allocPrint(a, "{s}/../outside", .{cg}), cg) == null);
+}
+
 test "dotdot mount root keeps the cgroup root" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
@@ -3664,6 +3727,10 @@ test "dotdot mount root keeps the cgroup root" {
     try writeUnder(a, try std.fmt.allocPrint(a, "{s}/mountinfo", .{proc_dir}), mi);
     try writeUnder(a, try std.fmt.allocPrint(a, "{s}/job/cpuset.cpus.effective", .{outside}), "9\n");
     try writeUnder(a, try std.fmt.allocPrint(a, "{s}/cpuset.cpus.effective", .{cg}), "0-3\n");
+    try std.testing.expect(cgroupCpusFrom(a, proc_file, cg) == null);
+    try rewriteUnder(a, proc_file, "0::/job/..\n");
+    const inside = try std.fmt.allocPrint(a, "40 20 0:40 /job/.. {s} rw - cgroup2 cgroup2 rw\n", .{outside});
+    try rewriteUnder(a, try std.fmt.allocPrint(a, "{s}/mountinfo", .{proc_dir}), inside);
     try expectCpus(cgroupCpusFrom(a, proc_file, cg), &.{ 0, 1, 2, 3 });
 }
 

@@ -1,0 +1,15 @@
+{
+  "challenge_module": "ComparatorChallenges.Syslog",
+  "solution_module": "FuzzInputs",
+  "theorem_names": [
+    "syslog_round_trip",
+    "pen_is_canonical"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ],
+  "enable_nanoda": false
+}
