@@ -1,0 +1,12 @@
+# eessi-arch-guard
+
+> Check whether EESSI modules loaded at submission match the compute node. Reload the selected modules for its CPU or GPU before the task starts.
+
+## Documentation
+
+- [Overview](https://stackhands.github.io/eessi-arch-guard/)
+- [Tutorials](https://stackhands.github.io/eessi-arch-guard/tutorials/index.html)
+- [How-to guides](https://stackhands.github.io/eessi-arch-guard/howto/index.html)
+- [Reference](https://stackhands.github.io/eessi-arch-guard/reference/index.html)
+- [Design](https://stackhands.github.io/eessi-arch-guard/explanation/index.html)
+- [Source](https://github.com/stackhands/eessi-arch-guard)
