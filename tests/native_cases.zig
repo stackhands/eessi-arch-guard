@@ -1207,8 +1207,7 @@ fn waitRan(pid: usize, stdout: std.ArrayList(u8), stderr: std.ArrayList(u8), not
     return ranFromStatus(status, stdout, stderr, note);
 }
 
-/// The listener path must not sit in wait forever.
-/// The wait is five seconds.
+/// Collect `pid` within five seconds.
 /// A child that is still alive is killed and collected for one second.
 fn waitRanBound(pid: usize, stdout: std.ArrayList(u8), stderr: std.ArrayList(u8), note: []const u8) Ran {
     const start = monoMs();
@@ -1223,8 +1222,7 @@ fn waitRanBound(pid: usize, stdout: std.ArrayList(u8), stderr: std.ArrayList(u8)
         _ = linux.nanosleep(&ts, null);
     }
     _ = linux.kill(@intCast(pid), .KILL);
-    // The five-second wait ended with the child still alive.
-    // Collect it for at most one second so the case does not leave a zombie behind.
+    // Collect the child that outlived the deadline so the case does not leave a zombie.
     const killed = monoMs();
     while (monoMs() - killed < 1_000) {
         var status: i32 = 0;
@@ -1340,27 +1338,45 @@ fn sendFd(sock: linux.fd_t, fd: i32) bool {
     return linux.errno(n) == .SUCCESS and n == 1;
 }
 
+/// Receive the listener fd from `sock`.
+/// Returns null when no fd arrives within five seconds.
+/// A peer that closes without `POLLIN` returns null immediately.
+/// `EINTR` and `EAGAIN` use the time that is left.
 fn recvFd(sock: linux.fd_t) ?i32 {
-    var byte = [_]u8{0};
-    var iov = [_]std.posix.iovec{.{ .base = &byte, .len = 1 }};
-    var cbuf: [64]u8 align(8) = undefined;
-    @memset(&cbuf, 0);
-    var msg = linux.msghdr{
-        .name = null,
-        .namelen = 0,
-        .iov = &iov,
-        .iovlen = 1,
-        .control = &cbuf,
-        .controllen = cbuf.len,
-        .flags = 0,
-    };
-    const n = linux.recvmsg(sock, &msg, 0);
-    if (linux.errno(n) != .SUCCESS or n != 1 or byte[0] != 1) return null;
-    if (msg.controllen < @sizeOf(linux.cmsghdr) + @sizeOf(i32)) return null;
-    const hdr: *linux.cmsghdr = @ptrCast(&cbuf);
-    if (hdr.level != linux.SOL.SOCKET or hdr.type != linux.SCM.RIGHTS) return null;
-    const fdp: *i32 = @ptrFromInt(@intFromPtr(&cbuf) + @sizeOf(linux.cmsghdr));
-    return fdp.*;
+    const start = monoMs();
+    while (true) {
+        const left = 5_000 - (monoMs() - start);
+        if (left <= 0) return null;
+        var pfd = [_]linux.pollfd{.{ .fd = sock, .events = linux.POLL.IN, .revents = 0 }};
+        const ready = linux.poll(&pfd, 1, @intCast(@min(left, @as(i64, 200))));
+        const err = linux.errno(ready);
+        if (err == .INTR) continue;
+        if (err != .SUCCESS) return null;
+        if (ready == 0) continue;
+        if ((pfd[0].revents & @as(i16, linux.POLL.IN)) == 0) return null;
+        var byte = [_]u8{0};
+        var iov = [_]std.posix.iovec{.{ .base = &byte, .len = 1 }};
+        var cbuf: [64]u8 align(8) = undefined;
+        @memset(&cbuf, 0);
+        var msg = linux.msghdr{
+            .name = null,
+            .namelen = 0,
+            .iov = &iov,
+            .iovlen = 1,
+            .control = &cbuf,
+            .controllen = cbuf.len,
+            .flags = 0,
+        };
+        const n = linux.recvmsg(sock, &msg, linux.MSG.DONTWAIT);
+        const rerr = linux.errno(n);
+        if (rerr == .INTR or rerr == .AGAIN) continue;
+        if (rerr != .SUCCESS or n != 1 or byte[0] != 1) return null;
+        if (msg.controllen < @sizeOf(linux.cmsghdr) + @sizeOf(i32)) return null;
+        const hdr: *linux.cmsghdr = @ptrCast(&cbuf);
+        if (hdr.level != linux.SOL.SOCKET or hdr.type != linux.SCM.RIGHTS) return null;
+        const fdp: *i32 = @ptrFromInt(@intFromPtr(&cbuf) + @sizeOf(linux.cmsghdr));
+        return fdp.*;
+    }
 }
 
 fn statxPath(pid: i32, addr: u64, buf: []u8) ?[]const u8 {
@@ -1374,7 +1390,16 @@ fn statxPath(pid: i32, addr: u64, buf: []u8) ?[]const u8 {
     return got[0..end];
 }
 
+/// Consume one queued statx notification and continue it.
+/// SECCOMP_IOCTL_NOTIF_RECV is issued only when a zero-timeout poll reports POLLIN.
 fn takeStatx(listener: i32, pid: i32, match: ?[]const u8, signaled: *bool, saw: *usize, last: []u8, last_len: *usize, errn: *linux.E) void {
+    // SECCOMP_IOCTL_NOTIF_RECV waits while the queue is empty.
+    // O_NONBLOCK does not change that wait.
+    // Before Linux 6.11 the wait also stays blocked after the target has exited.
+    var gate = [_]linux.pollfd{.{ .fd = listener, .events = linux.POLL.IN, .revents = 0 }};
+    const ready = linux.poll(&gate, 1, 0);
+    if (linux.errno(ready) != .SUCCESS) return;
+    if ((gate[0].revents & @as(i16, linux.POLL.IN)) == 0) return;
     // The kernel rejects SECCOMP_IOCTL_NOTIF_RECV unless id, flags, and pid are zero.
     var note: linux.SECCOMP.notif = std.mem.zeroes(linux.SECCOMP.notif);
     const rc = linux.ioctl(listener, linux.SECCOMP.IOCTL_NOTIF.RECV, @intFromPtr(&note));
@@ -1476,13 +1501,18 @@ fn runTermOnStat(d: *Driver, argv: []const []const u8, env: Env, stat_path: ?[]c
     return collectPipes(a, pid, out_pipe[0], err_pipe[0], listener, stat_path);
 }
 
+/// Drain the child pipes, and kill the child if they stay open past 15 seconds.
+/// The listener is read only after POLLIN and is closed once the watched statx is continued.
+/// HUP, ERR or NVAL without POLLIN also closes the listener.
+/// A child that arrives with no listener was already killed by the caller.
 fn collectPipes(a: Allocator, pid: usize, out_fd: linux.fd_t, err_fd: linux.fd_t, listener: ?i32, stat_path: ?[]const u8) !Ran {
     var stdout: std.ArrayList(u8) = .empty;
     var stderr: std.ArrayList(u8) = .empty;
+    var held: ?i32 = listener;
     var fds = [_]linux.pollfd{
         .{ .fd = out_fd, .events = linux.POLL.IN },
         .{ .fd = err_fd, .events = linux.POLL.IN },
-        .{ .fd = listener orelse -1, .events = linux.POLL.IN },
+        .{ .fd = held orelse -1, .events = linux.POLL.IN },
     };
     var signaled = false;
     var saw: usize = 0;
@@ -1493,26 +1523,31 @@ fn collectPipes(a: Allocator, pid: usize, out_fd: linux.fd_t, err_fd: linux.fd_t
     const start = monoMs();
     var buf: [4096]u8 = undefined;
     while (fds[0].fd >= 0 or fds[1].fd >= 0) {
-        if (listener != null and monoMs() - start > 15_000) {
+        if (monoMs() - start > 15_000) {
             _ = linux.kill(child, .KILL);
             break;
         }
-        const ready = linux.poll(&fds, if (listener != null) 3 else 2, if (listener != null) 200 else -1);
+        const ready = linux.poll(&fds, 3, 200);
         if (linux.errno(ready) == .INTR) continue;
         if (linux.errno(ready) != .SUCCESS) break;
         if (try readPipe(a, &fds[0], &stdout, &buf)) {}
         if (try readPipe(a, &fds[1], &stderr, &buf)) {}
-        if (listener) |fd| {
-            // SECCOMP_IOCTL_NOTIF_RECV waits while the queue is empty.
-            // O_NONBLOCK does not change that wait.
-            // Before Linux 6.11 the wait also stays blocked after the target has exited.
-            // A second read after the matching statx was continued never returns.
-            // poll reports a queued notification, and that is the only time this reads one.
-            if ((fds[2].revents & @as(i16, linux.POLL.IN)) != 0)
+        if (held) |fd| {
+            const rev = fds[2].revents;
+            const pollin = (rev & @as(i16, linux.POLL.IN)) != 0;
+            if (pollin and !signaled)
                 takeStatx(fd, child, stat_path, &signaled, &saw, &last, &last_len, &errn);
+            const hung = !pollin and (rev & @as(i16, linux.POLL.HUP | linux.POLL.ERR | linux.POLL.NVAL)) != 0;
+            // A second SECCOMP_IOCTL_NOTIF_RECV after the matching statx was continued never returns.
+            // Closing the listener also releases a target still blocked in statx.
+            if (signaled or hung) {
+                _ = linux.close(fd);
+                held = null;
+                fds[2].fd = -1;
+            }
         }
     }
-    if (listener) |fd| _ = linux.close(fd);
+    if (held) |fd| _ = linux.close(fd);
     if (fds[0].fd >= 0) _ = linux.close(fds[0].fd);
     if (fds[1].fd >= 0) _ = linux.close(fds[1].fd);
     const note = if (listener == null)
@@ -1521,10 +1556,7 @@ fn collectPipes(a: Allocator, pid: usize, out_fd: linux.fd_t, err_fd: linux.fd_t
         "signaled"
     else
         std.fmt.allocPrint(a, "no signal saw={d} err={d} rev={d} last={s}", .{ saw, @backingInt(errn), fds[2].revents, last[0..last_len] }) catch "no signal";
-    var ran = if (listener != null)
-        waitRanBound(pid, stdout, stderr, note)
-    else
-        try waitRan(pid, stdout, stderr, note);
+    var ran = waitRanBound(pid, stdout, stderr, note);
     ran.saw = saw;
     ran.recv_err = @intCast(@backingInt(errn));
     return ran;
@@ -1533,11 +1565,16 @@ fn collectPipes(a: Allocator, pid: usize, out_fd: linux.fd_t, err_fd: linux.fd_t
 const bound_stuck_note = "the child did not exit after the seccomp listener closed";
 
 /// The production bounded wait collects an exited child, kills a sleeper, and sees a closed listener release statx.
+/// The listener-fd handoff returns within five seconds, and a killed child with no listener drains without waiting out the fifteen-second collect deadline.
 fn boundChildWait(d: *Driver) void {
     boundExitedChild(d);
     boundSleeper(d);
     boundClosedListener(d);
     boundOneRead(d);
+    boundHandoffPrompt(d);
+    boundHandoffClosed(d);
+    boundHandoffSilent(d);
+    boundMissingDrain(d);
 }
 
 fn boundExitedChild(d: *Driver) void {
@@ -1680,6 +1717,120 @@ fn runOneStat(d: *Driver) !Ran {
         return collectPipes(a, pid, out_pipe[0], err_pipe[0], null, null);
     }
     return collectPipes(a, pid, out_pipe[0], err_pipe[0], listener, "/eag-watch-miss");
+}
+
+fn boundHandoffPrompt(d: *Driver) void {
+    const name = "a listener fd that is already queued is received in under half a second";
+    var sv: [2]linux.fd_t = undefined;
+    var pipe_fd: [2]linux.fd_t = undefined;
+    if (linux.errno(linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0, &sv)) != .SUCCESS) {
+        d.fail(name, "socketpair failed");
+        return;
+    }
+    if (linux.errno(linux.pipe2(&pipe_fd, .{ .CLOEXEC = true })) != .SUCCESS) {
+        _ = linux.close(sv[0]);
+        _ = linux.close(sv[1]);
+        d.fail(name, "pipe failed");
+        return;
+    }
+    if (!sendFd(sv[1], pipe_fd[0])) {
+        _ = linux.close(sv[0]);
+        _ = linux.close(sv[1]);
+        _ = linux.close(pipe_fd[0]);
+        _ = linux.close(pipe_fd[1]);
+        d.fail(name, "send failed");
+        return;
+    }
+    const start = monoMs();
+    const got = recvFd(sv[0]);
+    const elapsed = monoMs() - start;
+    if (got) |fd| _ = linux.close(fd);
+    _ = linux.close(sv[0]);
+    _ = linux.close(sv[1]);
+    _ = linux.close(pipe_fd[0]);
+    _ = linux.close(pipe_fd[1]);
+    const detail = std.fmt.allocPrint(d.a, "elapsed {d}", .{elapsed}) catch "handoff queued";
+    d.expect(name, got != null and elapsed < 500, detail);
+}
+
+fn boundHandoffClosed(d: *Driver) void {
+    const name = "a closed handoff socket returns in under half a second";
+    var sv: [2]linux.fd_t = undefined;
+    if (linux.errno(linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0, &sv)) != .SUCCESS) {
+        d.fail(name, "socketpair failed");
+        return;
+    }
+    _ = linux.close(sv[1]);
+    const start = monoMs();
+    const got = recvFd(sv[0]);
+    const elapsed = monoMs() - start;
+    _ = linux.close(sv[0]);
+    const detail = std.fmt.allocPrint(d.a, "elapsed {d}", .{elapsed}) catch "handoff closed";
+    d.expect(name, got == null and elapsed < 500, detail);
+}
+
+fn boundHandoffSilent(d: *Driver) void {
+    const name = "a listener fd that never arrives returns within five seconds";
+    var sv: [2]linux.fd_t = undefined;
+    if (linux.errno(linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0, &sv)) != .SUCCESS) {
+        d.fail(name, "socketpair failed");
+        return;
+    }
+    const start = monoMs();
+    const got = recvFd(sv[0]);
+    const elapsed = monoMs() - start;
+    _ = linux.close(sv[0]);
+    _ = linux.close(sv[1]);
+    const detail = std.fmt.allocPrint(d.a, "elapsed {d}", .{elapsed}) catch "handoff silent";
+    d.expect(name, got == null and elapsed >= 5_000 and elapsed <= 6_500, detail);
+}
+
+fn boundMissingDrain(d: *Driver) void {
+    const name = "a missing listener drains a killed child without the fifteen-second deadline";
+    var out_pipe: [2]linux.fd_t = undefined;
+    var err_pipe: [2]linux.fd_t = undefined;
+    if (linux.errno(linux.pipe2(&out_pipe, .{ .CLOEXEC = true })) != .SUCCESS) {
+        d.fail(name, "pipe failed");
+        return;
+    }
+    if (linux.errno(linux.pipe2(&err_pipe, .{ .CLOEXEC = true })) != .SUCCESS) {
+        _ = linux.close(out_pipe[0]);
+        _ = linux.close(out_pipe[1]);
+        d.fail(name, "pipe failed");
+        return;
+    }
+    const pid = linux.fork();
+    if (linux.errno(pid) != .SUCCESS) {
+        _ = linux.close(out_pipe[0]);
+        _ = linux.close(out_pipe[1]);
+        _ = linux.close(err_pipe[0]);
+        _ = linux.close(err_pipe[1]);
+        d.fail(name, "fork failed");
+        return;
+    }
+    if (pid == 0) {
+        _ = linux.close(out_pipe[0]);
+        _ = linux.close(err_pipe[0]);
+        var ts: linux.timespec = .{ .sec = 30, .nsec = 0 };
+        _ = linux.nanosleep(&ts, null);
+        linux.exit(0);
+    }
+    _ = linux.close(out_pipe[1]);
+    _ = linux.close(err_pipe[1]);
+    const child: i32 = @intCast(pid);
+    _ = linux.kill(child, .KILL);
+    const start = monoMs();
+    const ran = collectPipes(d.a, pid, out_pipe[0], err_pipe[0], null, null) catch |err| {
+        settleChild(child);
+        d.fail(name, @errorName(err));
+        return;
+    };
+    const elapsed = monoMs() - start;
+    const sigkill: u8 = @intCast(@backingInt(linux.SIG.KILL));
+    const ok = ran.term_sig == sigkill and std.mem.eql(u8, ran.note, "no listener") and elapsed < 1_500 and childGone(child);
+    if (!ok) settleChild(child);
+    const detail = std.fmt.allocPrint(d.a, "code {d} signal {d} elapsed {d} note {s}", .{ ran.code, ran.term_sig, elapsed, ran.note }) catch "missing listener";
+    d.expect(name, ok, detail);
 }
 
 const BoundSample = struct {
