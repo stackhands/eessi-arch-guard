@@ -239,6 +239,32 @@ pub fn build(b: *std.Build) void {
     addScoutTlc(b, formal, tla_jar, "formal/CompareConfig.tla", "formal/CompareConfig-broken-terminated.cfg", ".zig-cache/tlc-compare-config-terminated", 12, "Invariant TerminatedIsUsage is violated");
     addScoutTlc(b, formal, tla_jar, "formal/CompareConfig.tla", "formal/CompareConfig-broken-env.cfg", ".zig-cache/tlc-compare-config-env", 12, "Invariant StoredEnvCompared is violated");
 
+    addScoutLean(b, formal, &lean_pin.step, "StatxWait.lean", false);
+    addScoutLean(b, formal, &lean_pin.step, "broken/RecvBlocks.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/HungDrops.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/ReadyReceives.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/WaitBound.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/HandoffBlocks.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/ReapBlocks.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/WatchedSignals.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/CompareExits2.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/PlainDiesByTerm.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/UnmatchedQuiet.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/WatchedCloses.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/MissingKilled.lean", true);
+    addScoutTlc(b, formal, tla_jar, "formal/StatxWait.tla", "formal/StatxWait.cfg", ".zig-cache/tlc-statx-wait", 0, "No error has been found.");
+    addScoutTlc(b, formal, tla_jar, "formal/StatxWait.tla", "formal/StatxWait-broken-recv.cfg", ".zig-cache/tlc-statx-wait-recv", 12, "Invariant RecvOnlyWhenReady is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/StatxWait.tla", "formal/StatxWait-broken-bound.cfg", ".zig-cache/tlc-statx-wait-bound", 12, "Invariant WaitBounded is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/StatxWait.tla", "formal/StatxWait-broken-signal.cfg", ".zig-cache/tlc-statx-wait-signal", 12, "Invariant WatchedStatSignals is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/StatxWait.tla", "formal/StatxWait-broken-compare.cfg", ".zig-cache/tlc-statx-wait-compare", 12, "Invariant CompareExits2 is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/StatxWait.tla", "formal/StatxWait-broken-plain.cfg", ".zig-cache/tlc-statx-wait-plain", 12, "Invariant PlainDiesByTerm is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/StatxWait.tla", "formal/StatxWait-broken-other.cfg", ".zig-cache/tlc-statx-wait-other", 12, "Invariant UnmatchedStaysQuiet is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/StatxWait.tla", "formal/StatxWait-broken-handoff.cfg", ".zig-cache/tlc-statx-wait-handoff", 12, "Invariant HandoffBounded is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/StatxWait.tla", "formal/StatxWait-broken-reap.cfg", ".zig-cache/tlc-statx-wait-reap", 12, "Invariant ReapBounded is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/StatxWait.tla", "formal/StatxWait-broken-hang.cfg", ".zig-cache/tlc-statx-wait-hang", 12, "Invariant HangDropsListener is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/StatxWait.tla", "formal/StatxWait-broken-close.cfg", ".zig-cache/tlc-statx-wait-close", 12, "Invariant ClosedAfterSignal is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/StatxWait.tla", "formal/StatxWait-broken-type.cfg", ".zig-cache/tlc-statx-wait-type", 12, "Invariant TypeOK is violated");
+
     const test_step = b.step("test", "Run the Zig unit tests and the mount and revision checks");
     test_step.dependOn(&b.addRunArtifact(unit).step);
     addCheckJson(b, exe, test_step);

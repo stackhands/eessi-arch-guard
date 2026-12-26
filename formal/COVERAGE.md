@@ -354,3 +354,87 @@ The model checker must report a violation of `TerminatedIsUsage`.
 `formal/CompareConfig-broken-env.cfg` sets `CompareRendered` to `TRUE`.
 The model checker must report a violation of `StoredEnvCompared`.
 `NoStateWrite`, `IdenticalNoDiff`, `NoFileIsUsage`, `MissingIsUsage`, `SymlinkRefused`, `NonRegularRefused` and `TerminatedIsUsage` hold on that run.
+`formal/StatxWait.lean` covers `recvFd`, `takeStatx`, `collectPipes`, `waitRanBound` and `runTermOnStat` in `tests/native_cases.zig`.
+`recv_blocks_when_idle` states that `recvmsg` with flags 0 blocks when nothing is queued, and that an idle poll skips the receive.
+`hung_listener_drops` states that HUP, ERR or NVAL without POLLIN skips the receive.
+`ready_receives` states that POLLIN is the receive, and that a queued `recvmsg` returns.
+`wait_stays_in_bound` states that a collect wait of 18 seconds is capped at 15.
+`handoff_ends_without_fd` states that the listener-fd handoff is done at five seconds without an fd, and not done at four.
+`reap_ends_after_kill` states that a child still alive after the reap is collected at six seconds, and that an exited child is capped at five.
+`watched_stat_signals` states that the watched stat of a `--compare-config` file is signaled.
+`compare_match_exits_two` states that a SIGTERM at that stat exits 2.
+`plain_other_dies_by_term` states that a SIGTERM at the first stat of a decision without `--compare-config` is signal 15.
+`compare_other_stays_quiet` states that an unmatched stat during `--compare-config` sends no signal.
+`watched_closes_listener` states that the listener is closed after the watched statx and stays open before it.
+`missing_listener_is_already_killed` states that a collect past 15 seconds kills no live child when the listener is missing, and kills a live watched child.
+`formal/broken/RecvBlocks.lean` keeps `recv_blocks_when_idle` word for word and makes an idle receive return.
+Lean rejects that claim.
+`formal/broken/HungDrops.lean` keeps `hung_listener_drops` word for word and treats HUP as a receive.
+Lean rejects that claim.
+`formal/broken/ReadyReceives.lean` keeps `ready_receives` word for word and skips a POLLIN receive.
+Lean rejects that claim.
+`formal/broken/WaitBound.lean` keeps `wait_stays_in_bound` word for word and leaves the wait at the elapsed time.
+Lean rejects that claim.
+`formal/broken/HandoffBlocks.lean` keeps `handoff_ends_without_fd` word for word and ends the handoff only when an fd arrives.
+Lean rejects that claim.
+`formal/broken/ReapBlocks.lean` keeps `reap_ends_after_kill` word for word and leaves the reap at the elapsed time.
+Lean rejects that claim.
+`formal/broken/WatchedSignals.lean` keeps `watched_stat_signals` word for word and leaves the watched stat unsignaled.
+Lean rejects that claim.
+`formal/broken/CompareExits2.lean` keeps `compare_match_exits_two` word for word and reports signal 15 for that stat.
+Lean rejects that claim.
+`formal/broken/PlainDiesByTerm.lean` keeps `plain_other_dies_by_term` word for word and reports exit 2 for that stat.
+Lean rejects that claim.
+`formal/broken/UnmatchedQuiet.lean` keeps `compare_other_stays_quiet` word for word and signals an unmatched stat.
+Lean rejects that claim.
+`formal/broken/WatchedCloses.lean` keeps `watched_closes_listener` word for word and keeps the listener open after the watched statx.
+Lean rejects that claim.
+`formal/broken/MissingKilled.lean` keeps `missing_listener_is_already_killed` word for word and treats a child with no listener as live.
+Lean rejects that claim.
+The Temporal Logic of Actions specification `formal/StatxWait.tla` covers `recvFd`, `takeStatx`, `collectPipes`, `waitRanBound` and `runTermOnStat`.
+`TypeOK` requires every variable to stay in its declared set.
+`RecvOnlyWhenReady` requires a receive to run only while a notification is waiting.
+`WaitBounded` requires the supervisor clock to stay within `Bound`.
+`WatchedStatSignals` requires a consumed watched stat to have sent SIGTERM.
+`CompareExits2` requires a signaled `--compare-config` child to be at exit 2.
+`PlainDiesByTerm` requires a SIGTERM before that handler to leave the child dead by SIGTERM.
+`UnmatchedStaysQuiet` requires an unmatched stat during `--compare-config` to send no signal.
+`HandoffBounded` requires the listener-fd handoff clock to stay within `Handoff`.
+`ReapBounded` requires the reap clock to stay within `Reap`.
+`HangDropsListener` requires a listener that reports HUP, ERR or NVAL without POLLIN to be dropped without a receive.
+`ClosedAfterSignal` requires the listener to be closed once the watched statx has sent SIGTERM.
+`formal/StatxWait.cfg` sets `Bound`, `Max`, `Handoff` and `Reap` to 2 and sets `RecvWhenIdle`, `IgnoreDeadline`, `SkipSignal`, `CompareAsSignal`, `PlainAsExit`, `SignalOther`, `IgnoreHandoff`, `IgnoreReap`, `ReadHangup`, `KeepAfterSignal` and `CorruptType` to `FALSE`.
+The model checker finds no error.
+`formal/StatxWait-broken-recv.cfg` sets `RecvWhenIdle` to `TRUE`.
+The model checker reports a violation of `RecvOnlyWhenReady`.
+`TypeOK`, `WaitBounded`, `WatchedStatSignals`, `CompareExits2`, `PlainDiesByTerm`, `UnmatchedStaysQuiet`, `HandoffBounded`, `ReapBounded`, `HangDropsListener` and `ClosedAfterSignal` hold on that run.
+`formal/StatxWait-broken-bound.cfg` sets `IgnoreDeadline` to `TRUE` and `Max` to 3.
+The model checker reports a violation of `WaitBounded`.
+`TypeOK`, `RecvOnlyWhenReady`, `WatchedStatSignals`, `CompareExits2`, `PlainDiesByTerm`, `UnmatchedStaysQuiet`, `HandoffBounded`, `ReapBounded`, `HangDropsListener` and `ClosedAfterSignal` hold on that run.
+`formal/StatxWait-broken-signal.cfg` sets `SkipSignal` to `TRUE`.
+The model checker reports a violation of `WatchedStatSignals`.
+`TypeOK`, `RecvOnlyWhenReady`, `WaitBounded`, `CompareExits2`, `PlainDiesByTerm`, `UnmatchedStaysQuiet`, `HandoffBounded`, `ReapBounded`, `HangDropsListener` and `ClosedAfterSignal` hold on that run.
+`formal/StatxWait-broken-compare.cfg` sets `CompareAsSignal` to `TRUE`.
+The model checker reports a violation of `CompareExits2`.
+`TypeOK`, `RecvOnlyWhenReady`, `WaitBounded`, `WatchedStatSignals`, `PlainDiesByTerm`, `UnmatchedStaysQuiet`, `HandoffBounded`, `ReapBounded`, `HangDropsListener` and `ClosedAfterSignal` hold on that run.
+`formal/StatxWait-broken-plain.cfg` sets `PlainAsExit` to `TRUE`.
+The model checker reports a violation of `PlainDiesByTerm`.
+`TypeOK`, `RecvOnlyWhenReady`, `WaitBounded`, `WatchedStatSignals`, `CompareExits2`, `UnmatchedStaysQuiet`, `HandoffBounded`, `ReapBounded`, `HangDropsListener` and `ClosedAfterSignal` hold on that run.
+`formal/StatxWait-broken-other.cfg` sets `SignalOther` to `TRUE`.
+The model checker reports a violation of `UnmatchedStaysQuiet`.
+`TypeOK`, `RecvOnlyWhenReady`, `WaitBounded`, `WatchedStatSignals`, `CompareExits2`, `PlainDiesByTerm`, `HandoffBounded`, `ReapBounded`, `HangDropsListener` and `ClosedAfterSignal` hold on that run.
+`formal/StatxWait-broken-handoff.cfg` sets `IgnoreHandoff` to `TRUE` and `Max` to 3.
+The model checker reports a violation of `HandoffBounded`.
+`TypeOK`, `RecvOnlyWhenReady`, `WaitBounded`, `WatchedStatSignals`, `CompareExits2`, `PlainDiesByTerm`, `UnmatchedStaysQuiet`, `ReapBounded`, `HangDropsListener` and `ClosedAfterSignal` hold on that run.
+`formal/StatxWait-broken-reap.cfg` sets `IgnoreReap` to `TRUE` and `Max` to 3.
+The model checker reports a violation of `ReapBounded`.
+`TypeOK`, `RecvOnlyWhenReady`, `WaitBounded`, `WatchedStatSignals`, `CompareExits2`, `PlainDiesByTerm`, `UnmatchedStaysQuiet`, `HandoffBounded`, `HangDropsListener` and `ClosedAfterSignal` hold on that run.
+`formal/StatxWait-broken-hang.cfg` sets `ReadHangup` to `TRUE`.
+The model checker reports a violation of `HangDropsListener`.
+`TypeOK`, `RecvOnlyWhenReady`, `WaitBounded`, `WatchedStatSignals`, `CompareExits2`, `PlainDiesByTerm`, `UnmatchedStaysQuiet`, `HandoffBounded`, `ReapBounded` and `ClosedAfterSignal` hold on that run.
+`formal/StatxWait-broken-close.cfg` sets `KeepAfterSignal` to `TRUE`.
+The model checker reports a violation of `ClosedAfterSignal`.
+`TypeOK`, `RecvOnlyWhenReady`, `WaitBounded`, `WatchedStatSignals`, `CompareExits2`, `PlainDiesByTerm`, `UnmatchedStaysQuiet`, `HandoffBounded`, `ReapBounded` and `HangDropsListener` hold on that run.
+`formal/StatxWait-broken-type.cfg` sets `CorruptType` to `TRUE`.
+The model checker reports a violation of `TypeOK`.
+`RecvOnlyWhenReady`, `WaitBounded`, `WatchedStatSignals`, `CompareExits2`, `PlainDiesByTerm`, `UnmatchedStaysQuiet`, `HandoffBounded`, `ReapBounded`, `HangDropsListener` and `ClosedAfterSignal` hold on that run.
