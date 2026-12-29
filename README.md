@@ -81,6 +81,16 @@ Optional site tools ship in `share/`, each with a how-to:
   A removal is still written as unset.
   A SIGTERM during the comparison writes nothing and exits 2.
   With `--json`, the comparison is one JSON line whose `schema_version` is 1.
+- `eessi-arch-guard --check-config [FILE]` reports each line of `FILE` that the guard or the site package ignores or refuses.
+  Each finding gives the line number and the reason.
+  The site package keys `hide_toolchains`, `warn_accel_mismatch` and `usage_tracking` are accepted on any line.
+  Without `FILE`, it reads `/etc/eessi-arch-guard.conf` or the `eessi-arch-guard.conf` beside the program.
+  The file may be owned by any user.
+  The check reads a regular file and refuses a symbolic link.
+  The check runs no chain, writes no cache and sends no syslog event.
+  Exit 0 means no line is reported, exit 1 means a line is reported, and exit 2 means a read error.
+  A call still running 5 seconds after the time limit and a SIGTERM also exit 2.
+  With `--json`, the findings are one JSON line whose `schema_version` is 1.
 
 ## Flags and environment
 
@@ -91,6 +101,7 @@ eessi-arch-guard --check-submit --target TARGET [--eb-stack PATH] [--json]
 eessi-arch-guard --check-mount [--repo PATH] [--site PATH] [--eessi PATH] [--modulepath PATH] [--mountinfo FILE] [--require-input] [--json]
 eessi-arch-guard --check-revision --stat FILE [--min N] [--json]
 eessi-arch-guard --compare-config FILE [--json]
+eessi-arch-guard --check-config [FILE] [--json]
 ```
 
 `--shell` prints bash assignments.
@@ -107,6 +118,7 @@ The trees EESSI-extend installs into count too: `EESSI_USER_INSTALL`, `EESSI_PRO
 With `--json`, that check prints one object with `schema_version` 1 instead of the text summary.
 `--json` prints one line of JSON with the decision summary on stdout instead of prolog or shell lines on a normal run; with `--dry-run`, it emits the same decision fields plus the diagnostic keys; with `--explain`, it emits the explanation; with `--check-submit`, it emits the check document; with `--check-mount` and `--check-revision`, it emits that check's document instead of the text report.
 With `--compare-config`, that line is the comparison document.
+With `--check-config`, that line is the document of findings.
 `--chain PATH` runs an existing task prolog first.
 `--timeout SEC` bounds the decision.
 `--syslog TARGET` (or config `syslog`, or `EESSI_ARCH_GUARD_SYSLOG` when the config names no target) emits structured RFC 5424 or native `systemd-journald` events (`journald`, `syslog`, `unix:///path`, `journal+unix:///path`, `udp://host:port`, `tcp://host:port`) with stable `MSGID` values (`EESSI_ARCH_RELOAD` on reload, `EESSI_ARCH_FAIL` on failure, and `EESSI_ARCH_SKIP` / `EESSI_ARCH_NOOP` when `EESSI_ARCH_GUARD_SYSLOG_ALL=1` or config `syslog_all = 1`).
@@ -145,7 +157,7 @@ zig build formal -Dtla2tools=/path/to/tla2tools.jar
 `zig build fuzz` runs the fuzz tests of the parsers in safe optimization, bounded by `-Dfuzz-limit`.
 Zig 0.17.1 prints a fuzz crash and still exits 0, so that step fails when the output names a crash.
 `zig build unit-debug` runs the unit tests in an unstripped Debug build that keeps error and allocation traces.
-`zig build comparator` checks the Lean 4 theorems of `formal/FuzzInputs.lean` and `formal/SyslogHost.lean` against `formal/ComparatorChallenges/`.
+`zig build comparator` checks the Lean 4 theorems named in `formal/ComparatorChallenges/README.md` against their challenges.
 `zig build formal` checks the Lean 4 proofs in `formal/`.
 It also checks the Temporal Logic of Actions models there.
 Each broken variant must fail.

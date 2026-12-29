@@ -46,7 +46,7 @@ On a free-threaded Python it builds a plain extension; on any other it builds ag
 =zig build test= runs the unit tests of the binary.
 =zig build fuzz= runs the fuzz tests of the parsers in safe optimization, bounded by =-Dfuzz-limit=.
 =zig build unit-debug= runs the unit tests in an unstripped Debug build that keeps error and allocation traces.
-=zig build comparator= checks the Lean 4 theorems of =formal/FuzzInputs.lean= and =formal/SyslogHost.lean= against =formal/ComparatorChallenges/=.
+=zig build comparator= checks the Lean 4 theorems named in =formal/ComparatorChallenges/README.md= against their challenges.
 The suite under =tests/= is Python 3.9 or newer and runs the binary as a black box.
 =zig build suite -Drelease=true= builds the release binary and runs it.
 A test that pins a whole output compares it with a file under =tests/golden/=; =RECORD=1= rewrites those files from the binary, and the diff is the review.

@@ -35,7 +35,7 @@ const config_seeds = [_][]const u8{
 const config_op_seeds = [_][]const u8{corpus.seed("config-ops.bin")};
 
 const flags = [_][]const u8{ "shell", "strict", "dry-run", "explain", "restore", "json", "check-submit", "check-mount", "check-revision", "require-input" };
-const values = [_][]const u8{ "chain", "timeout", "syslog", "partition", "constraint", "eb-stack", "target", "repo", "site", "eessi", "modulepath", "mountinfo", "stat", "min", "compare-config" };
+const values = [_][]const u8{ "chain", "timeout", "syslog", "partition", "constraint", "eb-stack", "target", "repo", "site", "eessi", "modulepath", "mountinfo", "stat", "min", "compare-config", "check-config" };
 
 fn flagOf(a: *const main.Args, name: []const u8) bool {
     if (std.mem.eql(u8, name, "shell")) return a.shell;
@@ -65,6 +65,7 @@ fn valueOf(a: *const main.Args, name: []const u8) ?[]const u8 {
     if (std.mem.eql(u8, name, "mountinfo")) return a.mountinfo;
     if (std.mem.eql(u8, name, "stat")) return a.stat;
     if (std.mem.eql(u8, name, "min")) return a.min;
+    if (std.mem.eql(u8, name, "check-config")) return a.check_config;
     return a.compare_config;
 }
 
@@ -131,6 +132,7 @@ fn argsOracle(arena: Allocator, argv: []const []const u8) !main.Args {
         if (std.mem.eql(u8, name, "stat")) out.stat = owned;
         if (std.mem.eql(u8, name, "min")) out.min = owned;
         if (std.mem.eql(u8, name, "compare-config")) out.compare_config = owned;
+        if (std.mem.eql(u8, name, "check-config")) out.check_config = owned;
     }
     return out;
 }

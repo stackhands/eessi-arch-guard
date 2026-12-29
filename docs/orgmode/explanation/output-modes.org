@@ -80,6 +80,7 @@ The watchdog writes no syslog event, and it leaves the skip line out when the de
 It does not run for =--check-submit=, =--check-mount=, =--check-revision= and =--restore=.
 With =--compare-config=, the watchdog runs, writes nothing, and exits 2.
 A =SIGTERM= during =--compare-config= writes nothing and exits 2.
+=--check-config= treats the watchdog and =SIGTERM= the same way.
 A call that not even =SIGKILL= ends, such as a request a FUSE daemon has read and never answers, holds the process until the mount answers or is aborted; nothing in the process can end it.
 
 ** What was considered and turned down

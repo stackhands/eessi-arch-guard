@@ -6,6 +6,7 @@ test {
     _ = @import("fuzz_corpus.zig");
     _ = @import("fuzz_scratch.zig");
     _ = @import("fuzz_main_test.zig");
+    _ = @import("fuzz_checkconfig_test.zig");
     _ = @import("fuzz_guard_test.zig");
     _ = @import("fuzz_text_test.zig");
     _ = @import("fuzz_debug_test.zig");
