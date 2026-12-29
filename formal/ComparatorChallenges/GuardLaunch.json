@@ -1,0 +1,19 @@
+{
+  "challenge_module": "ComparatorChallenges.GuardLaunch",
+  "solution_module": "GuardLaunch",
+  "theorem_names": [
+    "executable_archdetect_is_direct",
+    "plain_archdetect_goes_to_bash",
+    "lmod_is_python",
+    "later_set_wins",
+    "unset_removes",
+    "untouched_stays"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ],
+  "enable_nanoda": false
+}

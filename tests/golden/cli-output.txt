@@ -12,6 +12,7 @@ usage: eessi-arch-guard [--shell] [--strict] [--dry-run] [--explain] [--json]
                         [--json]
        eessi-arch-guard --check-revision --stat FILE [--min N] [--json]
        eessi-arch-guard --compare-config FILE [--json]
+       eessi-arch-guard --check-config [FILE] [--json]
 
 Slurm TaskProlog: when the loaded EESSI CPU or accelerator target is not this
 node's, print export/unset lines for the reloaded module environment.
@@ -32,7 +33,7 @@ replaces prolog or shell lines; with --dry-run it also carries the diagnostic
 keys; with --explain it prints the explanation; with --check-submit it
 replaces the text summary; with --check-mount and --check-revision it
 replaces the text report; with --compare-config it
-replaces the difference list.
+replaces the difference list; with --check-config it replaces the findings.
 --chain PATH runs an existing task prolog first. Slurm does not pass arguments,
 so a site sets this in a wrapper or in a root-owned eessi-arch-guard.conf.
 --timeout SEC bounds the decision. The default is 60 seconds.
@@ -46,6 +47,11 @@ and under FILE, and prints each decision field whose value differs.
 The comparison writes no cache and no state.
 Exit 0 when the decisions agree, 1 when a field differs, and 2 on a usage
 or read error.
+--check-config [FILE] reports each line of FILE that the guard or the site
+package ignores or refuses, with its line number and reason.
+Without FILE it reads the configuration file the guard would look for.
+The check runs no chain, writes no cache and sends no syslog event.
+Exit 0 when no line is reported, 1 when one is, and 2 on a read error.
 --restore reads a JSON restore request on stdin and writes the JSON result.
 -h, --help print this text. --version prints the version.
 
@@ -66,6 +72,7 @@ usage: eessi-arch-guard [--shell] [--strict] [--dry-run] [--explain] [--json]
                         [--json]
        eessi-arch-guard --check-revision --stat FILE [--min N] [--json]
        eessi-arch-guard --compare-config FILE [--json]
+       eessi-arch-guard --check-config [FILE] [--json]
 
 Slurm TaskProlog: when the loaded EESSI CPU or accelerator target is not this
 node's, print export/unset lines for the reloaded module environment.
@@ -86,7 +93,7 @@ replaces prolog or shell lines; with --dry-run it also carries the diagnostic
 keys; with --explain it prints the explanation; with --check-submit it
 replaces the text summary; with --check-mount and --check-revision it
 replaces the text report; with --compare-config it
-replaces the difference list.
+replaces the difference list; with --check-config it replaces the findings.
 --chain PATH runs an existing task prolog first. Slurm does not pass arguments,
 so a site sets this in a wrapper or in a root-owned eessi-arch-guard.conf.
 --timeout SEC bounds the decision. The default is 60 seconds.
@@ -100,6 +107,11 @@ and under FILE, and prints each decision field whose value differs.
 The comparison writes no cache and no state.
 Exit 0 when the decisions agree, 1 when a field differs, and 2 on a usage
 or read error.
+--check-config [FILE] reports each line of FILE that the guard or the site
+package ignores or refuses, with its line number and reason.
+Without FILE it reads the configuration file the guard would look for.
+The check runs no chain, writes no cache and sends no syslog event.
+Exit 0 when no line is reported, 1 when one is, and 2 on a read error.
 --restore reads a JSON restore request on stdin and writes the JSON result.
 -h, --help print this text. --version prints the version.
 

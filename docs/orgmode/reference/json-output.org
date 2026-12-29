@@ -22,6 +22,7 @@ Draft 2020-12 schemas live beside this page:
 | =--check-revision --json= | =json/check-revision.schema.json= | One object; =kind= is =check-revision= and =exit_semantic= is =ok=, =behind=, or =invalid= |
 | =--explain --json= | =json/explain.schema.json= | One object; =kind= is =explain= and =stack= is =reload= or =keep= |
 | =--compare-config --json= | =json/compare-config.schema.json= | One object; =kind= is =compare-config= and =exit_semantic= is =ok=, =differs=, or =invalid= |
+| =--check-config --json= | =json/check-config.schema.json= | One object; =kind= is =check-config= and =exit_semantic= is =ok=, =findings=, or =invalid= |
 | =--restore= reply on stdout | =json/restore-reply.schema.json= | The helper's response object |
 
 ** Exit codes with =--json= on stdout
@@ -40,6 +41,8 @@ When a chained prolog exits non-zero, stdout holds its prolog output only; no de
 | =--explain --json= | Yes, one line | =0=, or =78= with =--strict= on =failed= | — |
 | =--compare-config --json= | Yes, one line | =0= (the decisions agree), =1= (a field differs), or =2= (usage or read error) | =ok=, =differs=, or =invalid= |
 | A =SIGTERM= during =--compare-config --json= | No | =2= | — |
+| =--check-config --json= | Yes, one line | =0= (no line reported), =1= (a line reported), or =2= (read error) | =ok=, =findings=, or =invalid= |
+| A time limit or a =SIGTERM= during =--check-config --json= | No | =2= | not printed |
 | Chained prolog failed | No | Chained status =N= | — |
 | =--restore= could not answer | Helper JSON (not a decision document) | =1= | — |
 | =-h=, =--version= | Usage or version text | =0= | — |
@@ -113,6 +116,16 @@ On a usage or read error, =message= is the sentence from stderr without the =ees
 That error stays on stderr.
 A symbolic link is refused, and so is a path that is not a regular file.
 An empty =diffs= array with exit 0 means the decisions agree.
+
+** Check-config
+
+=--check-config [FILE] --json= prints one line described by =json/check-config.schema.json=.
+=kind= is =check-config=.
+=findings= lists each reported line with its =line= number and its =reason=.
+=exit= is the process status, and =exit_semantic= is =ok=, =findings=, or =invalid=.
+=message= is null when =findings= carries the result.
+On a read error, =message= is the sentence from stderr without the =eessi-arch-guard:= prefix.
+A time limit or a =SIGTERM= writes nothing and exits 2.
 
 ** Dry-run
 

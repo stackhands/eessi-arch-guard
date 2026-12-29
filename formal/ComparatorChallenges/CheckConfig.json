@@ -1,0 +1,18 @@
+{
+  "challenge_module": "ComparatorChallenges.CheckConfig",
+  "solution_module": "CheckConfig",
+  "theorem_names": [
+    "findings_name_real_lines",
+    "clean_file_has_no_findings",
+    "site_package_keys_accepted",
+    "exit_status_follows_findings",
+    "bad_lines_are_reported"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ],
+  "enable_nanoda": false
+}

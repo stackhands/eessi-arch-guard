@@ -3,6 +3,8 @@
 `formal/ComparatorChallenges/Model.lean` is the shared vocabulary.
 Each challenge module imports it and states its theorems with `sorry`.
 `formal/FuzzInputs.lean` and `formal/SyslogHost.lean` import the same vocabulary and prove those statements.
+`EnvRuleLine`, `Explain`, `GuardLaunch` and `CheckConfig` each have a model of their own in `NAMEModel.lean`.
+`formal/NAME.lean` and the challenge `NAME.lean` both import that model.
 [Comparator](https://github.com/leanprover/comparator) checks that both modules state the same theorems.
 It also checks that the solution uses only `propext`, `Quot.sound` and `Classical.choice`.
 
@@ -14,6 +16,10 @@ It also checks that the solution uses only `propext`, `Quot.sound` and `Classica
 | `Syslog.lean` | `syslog_round_trip`, `pen_is_canonical` |
 | `Text.lean` | `compact_idempotent`, `commas_then_compact`, `env_first_wins`, `lines_have_no_end`, `lower_idempotent` |
 | `SyslogHost.lean` | `reversible_host` |
+| `EnvRuleLine.lean` | `exact_export_kept`, `over_export_skipped`, `exact_unset_kept`, `over_unset_skipped`, `earlier_and_exact_stay` |
+| `Explain.lean` | `explained_decision_is_guard_decision`, `explained_decision_is_guard_decision_any`, `explain_strict_failed_exits_78`, `explain_strict_status_any`, `empty_recorded_field_is_environment`, `present_recorded_field_is_decision`, `recorded_field_any` |
+| `GuardLaunch.lean` | `executable_archdetect_is_direct`, `plain_archdetect_goes_to_bash`, `lmod_is_python`, `later_set_wins`, `unset_removes`, `untouched_stays` |
+| `CheckConfig.lean` | `findings_name_real_lines`, `clean_file_has_no_findings`, `site_package_keys_accepted`, `exit_status_follows_findings`, `bad_lines_are_reported` |
 
 Each `.json` file names the challenge module, the solution module, the theorem names and the permitted axioms.
 

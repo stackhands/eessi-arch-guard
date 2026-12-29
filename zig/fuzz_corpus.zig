@@ -11,6 +11,17 @@ pub fn seed(comptime name: []const u8) []const u8 {
     return @embedFile("fuzz_corpus/" ++ name);
 }
 
+/// One corpus entry framed from a literal in the source, as one `Smith.slice`.
+pub fn literal(comptime bytes: []const u8) []const u8 {
+    const framed = comptime framed: {
+        var out: [4 + bytes.len]u8 = undefined;
+        std.mem.writeInt(u32, out[0..4], @intCast(bytes.len), .little);
+        @memcpy(out[4..], bytes);
+        break :framed out;
+    };
+    return &framed;
+}
+
 /// The bytes after the little-endian `u32` length of one `Smith.slice`.
 /// `@embedFile` keeps that length comptime, so a bad frame is rejected
 /// while the file is compiled.

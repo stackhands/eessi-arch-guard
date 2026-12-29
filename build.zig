@@ -184,7 +184,6 @@ pub fn build(b: *std.Build) void {
         formal.dependOn(&run.step);
     }
 
-    addScoutLean(b, formal, &lean_pin.step, "EnvRuleLine.lean", false);
     addScoutLean(b, formal, &lean_pin.step, "broken/ExactKept.lean", true);
     addScoutLean(b, formal, &lean_pin.step, "broken/OverSkipped.lean", true);
     addScoutLean(b, formal, &lean_pin.step, "broken/EarlierStays.lean", true);
@@ -208,7 +207,6 @@ pub fn build(b: *std.Build) void {
     addScoutTlc(b, formal, tla_jar, "formal/CpuFlagsTail.tla", "formal/CpuFlagsTail-broken-complete.cfg", ".zig-cache/tlc-cpu-flags-complete", 12, "Invariant CompleteKept is violated");
     addScoutTlc(b, formal, tla_jar, "formal/CpuFlagsTail.tla", "formal/CpuFlagsTail-broken-exact.cfg", ".zig-cache/tlc-cpu-flags-exact", 12, "Invariant ExactKept is violated");
 
-    addScoutLean(b, formal, &lean_pin.step, "GuardLaunch.lean", false);
     addScoutLean(b, formal, &lean_pin.step, "broken/ArchdetectDirect.lean", true);
     addScoutLean(b, formal, &lean_pin.step, "broken/ArchdetectPlain.lean", true);
     addScoutLean(b, formal, &lean_pin.step, "broken/LmodPython.lean", true);
@@ -244,7 +242,6 @@ pub fn build(b: *std.Build) void {
     addScoutTlc(b, formal, tla_jar, "formal/ShellBook.tla", "formal/ShellBook-broken-named-set.cfg", ".zig-cache/tlc-shell-book-named-set", 12, "Invariant SetPwdStays is violated");
     addScoutTlc(b, formal, tla_jar, "formal/ShellBook.tla", "formal/ShellBook-broken-named-clear.cfg", ".zig-cache/tlc-shell-book-named-clear", 12, "Invariant ClearedPwdAbsent is violated");
 
-    addScoutLean(b, formal, &lean_pin.step, "Explain.lean", false);
     addScoutLean(b, formal, &lean_pin.step, "broken/ExplainDecision.lean", true);
     addScoutLean(b, formal, &lean_pin.step, "broken/ExplainStrict.lean", true);
     addScoutLean(b, formal, &lean_pin.step, "broken/ExplainRecorded.lean", true);
@@ -338,6 +335,36 @@ pub fn build(b: *std.Build) void {
     addScoutTlc(b, formal, tla_jar, "formal/SyslogHost.tla", "formal/SyslogHost.cfg", ".zig-cache/tlc-syslog-host", 0, "No error has been found.");
     addScoutTlc(b, formal, tla_jar, "formal/SyslogHost.tla", "formal/SyslogHost-broken-keep.cfg", ".zig-cache/tlc-syslog-host-keep", 12, "Invariant HostReversible is violated");
     addScoutTlc(b, formal, tla_jar, "formal/SyslogHost.tla", "formal/SyslogHost-broken-type.cfg", ".zig-cache/tlc-syslog-host-type", 12, "Invariant TypeOK is violated");
+
+    for ([_][]const u8{
+        "EnvRuleLine.lean",
+        "ComparatorChallenges/EnvRuleLineModel.lean",
+        "ComparatorChallenges/EnvRuleLine.lean",
+        "Explain.lean",
+        "ComparatorChallenges/ExplainModel.lean",
+        "ComparatorChallenges/Explain.lean",
+        "GuardLaunch.lean",
+        "ComparatorChallenges/GuardLaunchModel.lean",
+        "ComparatorChallenges/GuardLaunch.lean",
+        "CheckConfig.lean",
+        "ComparatorChallenges/CheckConfigModel.lean",
+        "ComparatorChallenges/CheckConfig.lean",
+    }) |file| {
+        addLakeLean(b, formal, &lean_pin.step, file);
+    }
+    addScoutLean(b, formal, &lean_pin.step, "broken/FindingsNameRealLines.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/CleanFileNoFindings.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/SitePackageKeysAccepted.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/ExitFollowsFindings.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/BadLinesReported.lean", true);
+    addScoutTlc(b, formal, tla_jar, "formal/CheckConfig.tla", "formal/CheckConfig.cfg", ".zig-cache/tlc-check-config", 0, "No error has been found.");
+    addScoutTlc(b, formal, tla_jar, "formal/CheckConfig.tla", "formal/CheckConfig-broken-line.cfg", ".zig-cache/tlc-check-config-line", 12, "Invariant RealLines is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/CheckConfig.tla", "formal/CheckConfig-broken-clean.cfg", ".zig-cache/tlc-check-config-clean", 12, "Invariant CleanHasNone is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/CheckConfig.tla", "formal/CheckConfig-broken-site.cfg", ".zig-cache/tlc-check-config-site", 12, "Invariant SiteAccepted is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/CheckConfig.tla", "formal/CheckConfig-broken-bad.cfg", ".zig-cache/tlc-check-config-bad", 12, "Invariant BadReported is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/CheckConfig.tla", "formal/CheckConfig-broken-exit.cfg", ".zig-cache/tlc-check-config-exit", 12, "Invariant ExitFollowsFindings is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/CheckConfig.tla", "formal/CheckConfig-broken-write.cfg", ".zig-cache/tlc-check-config-write", 12, "Invariant NoStateWrite is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/CheckConfig.tla", "formal/CheckConfig-broken-type.cfg", ".zig-cache/tlc-check-config-type", 12, "Invariant TypeOK is violated");
 
     const comparator_mode = b.option([]const u8, "comparator-mode", "auto, comparator or fallback") orelse "auto";
     if (!std.mem.eql(u8, comparator_mode, "auto") and !std.mem.eql(u8, comparator_mode, "comparator") and !std.mem.eql(u8, comparator_mode, "fallback")) {
@@ -542,7 +569,10 @@ fn addCheckJson(b: *std.Build, exe: *std.Build.Step.Compile, test_step: *std.Bui
     _ = files.add("rev-past", "Revision: " ++ signed_past ++ "\n");
     _ = files.add("rev-over", "Revision: " ++ unsigned_past ++ "\n");
     _ = files.add("same.conf", "timeout = 60\n");
+    _ = files.add("draft.conf", "hide_toolchains = 1\ncolour = blue\ntimeout = 0\n[[env]]\ntarget = x86_64/*\n");
     _ = files.add("rules.conf", "timeout = 15\n\n[[env]]\nset.UCX_TLS = rc,sm,self\n");
+    _ = files.add("empty.conf", "");
+    _ = files.add("lines.conf", "timeout 60\ncolour = blue\ntimeout = 30\ntimeout = 20\n[[env]]\nset.1BAD = x\nset.SLURM_JOB_ID = 1\n[[env]]\n");
     const root = files.getDirectory();
     const site_first = site_modules ++ ":" ++ eessi_modules;
     const eessi_first = eessi_modules ++ ":" ++ site_modules;
@@ -752,6 +782,140 @@ fn addCheckJson(b: *std.Build, exe: *std.Build.Step.Compile, test_step: *std.Bui
             .code = 2,
             .stdout = "{\"diffs\": [], \"exit\": 2, \"exit_semantic\": \"invalid\", \"kind\": \"compare-config\", \"message\": \"--compare-config needs one configuration file\", \"schema_version\": 1}\n",
             .stderr = "eessi-arch-guard: --compare-config needs one configuration file\n",
+        },
+        .{
+            .name = "check-config prints nothing for a clean file",
+            .args = &.{ "--check-config", "rules.conf" },
+            .code = 0,
+            .stdout = "",
+            .stderr = "",
+        },
+        .{
+            .name = "check-config names each reported line",
+            .args = &.{ "--check-config", "draft.conf" },
+            .code = 1,
+            .stdout = "line 2: unknown key\nline 3: invalid value\nline 4: empty [[env]] block\n",
+            .stderr = "",
+        },
+        .{
+            .name = "check-config json is one document",
+            .args = &.{ "--check-config=draft.conf", "--json" },
+            .code = 1,
+            .stdout = "{\"exit\": 1, \"exit_semantic\": \"findings\", \"findings\": [{\"line\": 2, \"reason\": \"unknown key\"}, {\"line\": 3, \"reason\": \"invalid value\"}, {\"line\": 4, \"reason\": \"empty [[env]] block\"}], \"kind\": \"check-config\", \"message\": null, \"schema_version\": 1}\n",
+            .stderr = "",
+        },
+        .{
+            .name = "check-config runs no chain and sends no syslog event",
+            .args = &.{ "--check-config", "same.conf", "--chain", "/bin/false", "--syslog", "udp://127.0.0.1:9" },
+            .code = 0,
+            .stdout = "",
+            .stderr = "",
+        },
+        .{
+            .name = "check-config names a missing file on stderr",
+            .args = &.{ "--check-config", "absent.conf" },
+            .code = 2,
+            .stdout = "",
+            .stderr = "eessi-arch-guard: cannot read absent.conf: [Errno 2] No such file or directory: 'absent.conf'\n",
+        },
+        .{
+            .name = "check-config json names a missing file",
+            .args = &.{ "--check-config", "absent.conf", "--json" },
+            .code = 2,
+            .stdout = "{\"exit\": 2, \"exit_semantic\": \"invalid\", \"findings\": [], \"kind\": \"check-config\", \"message\": \"cannot read absent.conf: [Errno 2] No such file or directory: 'absent.conf'\", \"schema_version\": 1}\n",
+            .stderr = "eessi-arch-guard: cannot read absent.conf: [Errno 2] No such file or directory: 'absent.conf'\n",
+        },
+        .{
+            .name = "check-config names a missing equals, a duplicate key, a bad variable and an empty block",
+            .args = &.{ "--check-config", "lines.conf" },
+            .code = 1,
+            .stdout = "line 1: no equals sign on this line\nline 2: unknown key\nline 4: duplicate key\nline 6: invalid variable name\nline 7: protected variable\nline 8: empty [[env]] block\n",
+            .stderr = "",
+        },
+        .{
+            .name = "check-config json names those lines",
+            .args = &.{ "--json", "--check-config", "lines.conf" },
+            .code = 1,
+            .stdout = "{\"exit\": 1, \"exit_semantic\": \"findings\", \"findings\": [{\"line\": 1, \"reason\": \"no equals sign on this line\"}, {\"line\": 2, \"reason\": \"unknown key\"}, {\"line\": 4, \"reason\": \"duplicate key\"}, {\"line\": 6, \"reason\": \"invalid variable name\"}, {\"line\": 7, \"reason\": \"protected variable\"}, {\"line\": 8, \"reason\": \"empty [[env]] block\"}], \"kind\": \"check-config\", \"message\": null, \"schema_version\": 1}\n",
+            .stderr = "",
+        },
+        .{
+            .name = "check-config keeps the last file",
+            .args = &.{ "--check-config", "rules.conf", "--check-config", "draft.conf" },
+            .code = 1,
+            .stdout = "line 2: unknown key\nline 3: invalid value\nline 4: empty [[env]] block\n",
+            .stderr = "",
+        },
+        .{
+            .name = "check-config equals form keeps the last file",
+            .args = &.{ "--check-config=draft.conf", "--check-config=rules.conf" },
+            .code = 0,
+            .stdout = "",
+            .stderr = "",
+        },
+        .{
+            .name = "check-config prints nothing for an empty file",
+            .args = &.{ "--check-config", "empty.conf" },
+            .code = 0,
+            .stdout = "",
+            .stderr = "",
+        },
+        .{
+            .name = "check-config json is empty when the file is clean",
+            .args = &.{ "--check-config=rules.conf", "--json" },
+            .code = 0,
+            .stdout = "{\"exit\": 0, \"exit_semantic\": \"ok\", \"findings\": [], \"kind\": \"check-config\", \"message\": null, \"schema_version\": 1}\n",
+            .stderr = "",
+        },
+        .{
+            .name = "check-config refuses a directory",
+            .args = &.{ "--check-config", "." },
+            .code = 2,
+            .stdout = "",
+            .stderr = "eessi-arch-guard: . is not a regular file\n",
+        },
+        .{
+            .name = "check-config reports a bad timeout after it reads the file",
+            .args = &.{ "--check-config", "rules.conf", "--timeout=0" },
+            .code = 0,
+            .stdout = "",
+            .stderr = "eessi-arch-guard: --timeout is not a positive number of seconds at most 2147483.647\n",
+        },
+        .{
+            .name = "check-config reports a bad timeout when the file is missing",
+            .args = &.{ "--check-config", "absent.conf", "--timeout", "0" },
+            .code = 2,
+            .stdout = "",
+            .stderr = "eessi-arch-guard: --timeout is not a positive number of seconds at most 2147483.647\n" ++
+                "eessi-arch-guard: cannot read absent.conf: [Errno 2] No such file or directory: 'absent.conf'\n",
+        },
+        .{
+            .name = "compare-config runs before check-config",
+            .args = &.{ "--compare-config", "same.conf", "--check-config", "draft.conf" },
+            .code = 0,
+            .stdout = "",
+            .stderr = "",
+        },
+        .{
+            .name = "compare-config json runs before check-config",
+            .args = &.{ "--check-config", "draft.conf", "--compare-config", "same.conf", "--json" },
+            .code = 0,
+            .stdout = "{\"diffs\": [], \"exit\": 0, \"exit_semantic\": \"ok\", \"kind\": \"compare-config\", \"message\": null, \"schema_version\": 1}\n",
+            .stderr = "",
+        },
+        .{
+            .name = "check-mount runs before check-config",
+            .args = &.{ "--check-mount", "--site", site_modules, "--eessi", eessi_modules, "--modulepath", site_first, "--mountinfo", "mount-cvmfs", "--check-config", "draft.conf" },
+            .code = 0,
+            .stdout = mount_text,
+            .stderr = "",
+        },
+        .{
+            .name = "check-revision runs before check-config",
+            .args = &.{ "--check-revision", "--stat", "rev42", "--check-config", "draft.conf" },
+            .code = 0,
+            .stdout = "revision 42\n",
+            .stderr = "",
         },
     };
     for (checks) |check| {

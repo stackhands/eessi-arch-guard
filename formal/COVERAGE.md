@@ -479,3 +479,28 @@ The model checker reports a violation of `HostReversible`.
 `formal/SyslogHost-broken-type.cfg` sets `TypeBroken` to `TRUE`.
 The initial phase is `lost`.
 The model checker reports a violation of `TypeOK`.
+
+`formal/CheckConfig.lean` covers `knownKey`, `checkConfigBytes` and `exitStatus` in `zig/checkconfig.zig`.
+It also covers `runCheckConfig` in `zig/main.zig`.
+`findings_name_real_lines` says each finding of any file names a line between 1 and the length of that file.
+`clean_file_has_no_findings` says a file of valid lines has no finding.
+`site_package_keys_accepted` says `knownKey` accepts `hide_toolchains`, `warn_accel_mismatch` and `usage_tracking`.
+`exit_status_follows_findings` says the exit status is 0 with no finding and 1 otherwise.
+`bad_lines_are_reported` says a missing `=`, an unknown key and an invalid value are reported.
+The same theorem says an invalid or protected variable is reported.
+Five files in `formal/broken` each change that model and keep one theorem word for word.
+`lean` must reject each of them.
+The Temporal Logic of Actions model `formal/CheckConfig.tla` covers the same functions on files of one to three lines.
+`TypeOK` requires every variable to stay in its declared set.
+`RealLines` requires each finding to name a line of the file.
+`CleanHasNone` requires a clean file to have no finding.
+`SiteAccepted` requires a file of site package keys to have no finding.
+`BadReported` requires at least one finding for each bad line.
+`ExitFollowsFindings` requires the exit status to follow the findings.
+`NoStateWrite` requires the check to write no state.
+`formal/CheckConfig.cfg` generates 79 states and finds 40 distinct states.
+Each of its seven properties has a broken config that violates that property.
+`formal/ComparatorChallenges/CheckConfig.lean` states the five theorems of `formal/CheckConfig.lean` as a challenge.
+`EnvRuleLine`, `Explain` and `GuardLaunch` now import their definitions from `formal/ComparatorChallenges/`.
+The challenges of the same names in that directory state their 18 theorems.
+`zig build formal` checks those files with `lake lean`.
