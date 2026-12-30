@@ -888,7 +888,45 @@ fn realLmod(d: *Driver) !void {
         const module = try std.fmt.allocPrint(d.a, "{s}/software/linux/{s}/modules/all/R/4.4.2.lua", .{ s.prefix, cpu });
         try write(d.io, module, try std.fmt.allocPrint(d.a, "setenv(\"EBROOTR\", \"{s}\")\n", .{soft}));
     }
-    try e.put("LOADEDMODULES", "EESSI/2025.06:2026:R/4.4.2");
+    const loaded_before = "EESSI/2025.06:2026:R/4.4.2";
+    try e.put("LOADEDMODULES", loaded_before);
+    // The double's placeholder is not an encoded module table. A real
+    // purge must refuse it without exporting a partial replacement.
+    const broken = try run(d, &.{ d.guard, "--strict" }, &e, null, null);
+    d.expect("real Lmod rejects an invalid table before restore", broken.code == 78 and contains(broken.stdout, "EESSI_ARCH_GUARD_FAILED") and !contains(broken.stdout, "EESSI_ARCH_GUARD_RELOADED"), broken.stdout);
+
+    // Ask the installed Lmod to encode the starting module table. Its
+    // fragments and search path must describe the old CPU at load time.
+    try write(d.io, s.cpuinfo, "eessi_arch_matches: x86_64/amd/zen4:x86_64/generic\n");
+    const setup =
+        \\set -e
+        \\unset _ModuleTable001_ LOADEDMODULES EBROOTR EBVERSIONR
+        \\script=$("$LMOD_CMD" sh load EESSI/2025.06 2026 R/4.4.2)
+        \\eval "$script"
+        \\exec /usr/bin/env -0
+    ;
+    const initial = try run(d, &.{ "/bin/bash", "--noprofile", "--norc", "-c", setup }, &e, null, null);
+    if (initial.code != 0) {
+        d.expect("real Lmod loads the starting modules", false, initial.stderr);
+        return;
+    }
+    var entries = std.mem.splitScalar(u8, initial.stdout, 0);
+    var table = false;
+    var modules_ok = false;
+    var cpu_ok = false;
+    while (entries.next()) |entry| {
+        const eq = std.mem.indexOfScalar(u8, entry, '=') orelse continue;
+        const key = entry[0..eq];
+        const val = entry[eq + 1 ..];
+        if (std.mem.eql(u8, key, "LOADEDMODULES")) modules_ok = std.mem.eql(u8, val, loaded_before);
+        if (std.mem.eql(u8, key, "EESSI_SOFTWARE_SUBDIR")) cpu_ok = std.mem.eql(u8, val, zen4);
+        if (std.mem.eql(u8, key, "_ModuleTable001_")) table = val.len != 0;
+        if (std.mem.startsWith(u8, key, "_ModuleTable") or std.mem.eql(u8, key, "_LMFILES_") or std.mem.eql(u8, key, "MODULEPATH")) {
+            try e.put(key, val);
+        }
+    }
+    d.expect("real Lmod records the starting CPU and modules", table and modules_ok and cpu_ok, initial.stderr);
+    try write(d.io, s.cpuinfo, "eessi_arch_matches: x86_64/amd/zen2:x86_64/generic\n");
     const ran = try run(d, &.{ d.guard, "--strict" }, &e, null, null);
     const root_r = prologValue(ran.stdout, "EBROOTR") orelse "";
     const loaded = prologValue(ran.stdout, "LOADEDMODULES") orelse "EESSI/2025.06:2026:R/4.4.2";
