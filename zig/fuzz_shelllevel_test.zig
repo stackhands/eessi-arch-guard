@@ -80,3 +80,22 @@ fn fuzzRelease(_: void, smith: *Smith) anyerror!void {
 test "fuzz bashReleaseIn needs the bash version string" {
     try testing.fuzz({}, fuzzRelease, .{ .corpus = &release_seeds });
 }
+
+test "the shell level seeds reach both releases" {
+    try corpus.skipWhenFuzzing();
+    try corpus.replaySlices(&number_seeds, max_input, fuzzNumber);
+    try corpus.replaySlices(&alphabet_seeds, 32, fuzzAlphabet);
+    try corpus.replaySlices(&release_seeds, max_input, fuzzRelease);
+    var both: usize = 0;
+    var newer: usize = 0;
+    for (number_seeds) |entry| {
+        const raw = try corpus.whole(entry, max_input);
+        if (guard.bashNumber(raw, .bash52) != null) {
+            both += 1;
+        } else if (guard.bashNumber(raw, .bash53) != null) newer += 1;
+    }
+    try testing.expectEqual(@as(usize, 3), both);
+    try testing.expectEqual(@as(usize, 3), newer);
+    try testing.expectEqual(@as(?guard.BashRelease, .bash52), guard.bashReleaseIn(try corpus.whole(release_seeds[1], max_input)));
+    try testing.expectEqual(@as(?guard.BashRelease, .bash53), guard.bashReleaseIn(try corpus.whole(release_seeds[2], max_input)));
+}

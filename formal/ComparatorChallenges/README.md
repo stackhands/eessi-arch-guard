@@ -3,7 +3,7 @@
 `formal/ComparatorChallenges/Model.lean` is the shared vocabulary.
 Each challenge module imports its vocabulary and proves the statements that the comparator checks against the solution module.
 `formal/FuzzInputs.lean` and `formal/SyslogHost.lean` import the same vocabulary and prove those statements.
-`EnvRuleLine`, `Explain`, `GuardLaunch`, `CheckConfig`, `ShellBook`, `CpuFlagsTail` and `BashNumber` each have a model of their own in `NAMEModel.lean`.
+`EnvRuleLine`, `Explain`, `GuardLaunch`, `CheckConfig`, `ShellBook`, `CpuFlagsTail`, `BashNumber`, `CompareConfig`, `SiteCheck`, `FuzzSeeds` and `StatxWait` each have a model of their own in `NAMEModel.lean`.
 `formal/NAME.lean` and the challenge `NAME.lean` both import that model.
 [Comparator](https://github.com/leanprover/comparator) checks that both modules state the same theorems.
 It also checks that the solution uses only `propext`, `Quot.sound` and `Classical.choice`.
@@ -23,6 +23,10 @@ It also checks that the solution uses only `propext`, `Quot.sound` and `Classica
 | `ShellBook.lean` | `untouched_level_returns`, `high_level_resets`, `sourced_level_drops`, `cleared_level_is_zero`, `fragment_level_1001_ends_at_one`, `fragment_level_2147483648_ends_at_one`, `fragment_level_2147483649_ends_at_zero`, `untouched_pwd_is_cwd`, `logical_pwd_stays`, `set_pwd_stays`, `cleared_pwd_is_absent` |
 | `CpuFlagsTail.lean` | `cpuinfo_read_max_is_16_mib`, `tail_dropped`, `complete_kept`, `exact_kept`, `newline_at_cap_kept`, `cut_without_newline_is_empty`, `short_file_kept` |
 | `BashNumber.lean` | `bash52_rejects_trailing_newline`, `bash53_skips_trailing_space`, `trailing_word_is_unreadable`, `release_follows_version`, `unknown_host_is_bash52`, `host_read_only_on_difference` |
+| `CompareConfig.lean` | `identical_configs_no_diff`, `identical_fields_no_diff`, `symlink_refused`, `nonregular_refused`, `missing_file_usage`, `compare_needs_file`, `unset_value_differs_from_removal`, `removal_differs_from_unset_value`, `unset_value_agrees`, `removal_agrees`, `removal_renders_unset`, `terminated_is_usage`, `terminated_no_diff` |
+| `SiteCheck.lean` | `countFits_absent`, `countFits_iff`, `countFits_bound`, `countFits_past`, `missing_revision_is_invalid`, `older_revision_is_behind`, `current_revision_is_ok`, `found_without_minimum_is_ok`, `exit_codes` |
+| `FuzzSeeds.lean` | `moved_seed_keeps_bytes`, `moved_seed_is_in_source`, `draws_frame_as_smith_reads`, `seed_is_read_whole`, `binary_name_refused`, `binary_content_refused`, `plain_or_absent_corpus_accepted`, `every_step_waits_for_corpus` |
+| `StatxWait.lean` | `recv_blocks_when_idle`, `hung_listener_drops`, `ready_receives`, `wait_stays_in_bound`, `handoff_ends_without_fd`, `reap_ends_after_kill`, `watched_stat_signals`, `compare_match_exits_two`, `plain_other_dies_by_term`, `compare_other_stays_quiet`, `watched_closes_listener`, `missing_listener_is_already_killed` |
 
 Each `.json` file names the challenge module, the solution module, the theorem names and the permitted axioms.
 

@@ -36,8 +36,6 @@ theorem logical_pwd_stays :
     pwdNamed Touch.keep true = Pwd.logical := by
   decide
 
-theorem set_pwd_stays (namesDirectory : Bool) : pwdNamed (Touch.set ()) namesDirectory = Pwd.set := by
-  cases namesDirectory <;> decide
+theorem set_pwd_stays (namesDirectory : Bool) : pwdNamed (Touch.set ()) namesDirectory = Pwd.set := by cases namesDirectory <;> decide
 
-theorem cleared_pwd_is_absent (namesDirectory : Bool) : pwdNamed Touch.clear namesDirectory = Pwd.absent := by
-  cases namesDirectory <;> decide
+theorem cleared_pwd_is_absent (namesDirectory : Bool) : pwdNamed Touch.clear namesDirectory = Pwd.absent := by cases namesDirectory <;> decide

@@ -528,3 +528,38 @@ Each of its seven properties has a broken config that violates that property.
 `ShellBook` and `CpuFlagsTail` now import their definitions from `formal/ComparatorChallenges/`.
 The challenges of the same names in that directory state their 18 theorems.
 `zig build formal` checks those files with `lake lean`.
+
+`formal/FuzzSeeds.lean` covers `seed`, `draws`, `whole`, `replay`, `checkFile` and `checkDir` in `zig/fuzz_corpus.zig` and the corpus check in `build.zig`.
+`moved_seed_keeps_bytes` says a seed moved from a corpus file into source keeps its bytes.
+`moved_seed_is_in_source` says the moved seed is stored in source.
+`draws_frame_as_smith_reads` says `draws` writes each value the way `std.testing.Smith` reads it.
+`seed_is_read_whole` says a slice longer than its buffer and a seed with unread bytes are refused.
+`binary_name_refused` says `checkFile` refuses a binary name.
+`binary_content_refused` says `checkFile` refuses binary content.
+`plain_or_absent_corpus_accepted` says `checkDir` accepts an absent directory, an empty one and plain-text files.
+`every_step_waits_for_corpus` says no test step starts when a corpus file is refused.
+Eight files in `formal/broken` each change that model and keep one theorem word for word.
+`lean` must reject each of them.
+The Temporal Logic of Actions model `formal/FuzzSeeds.tla` covers the seed move, the scan of up to two corpus files and the start of two test steps.
+`TypeOK` requires every variable to stay in its declared set.
+`SeedKept` requires the stored seed to equal the original seed.
+`SeedReadWhole` requires a started test step to read the whole seed.
+`BinaryNameRefused` requires the scan to refuse a corpus with a binary name.
+`BinaryContentRefused` requires the scan to refuse a corpus with binary content.
+`EveryStepGated` requires every test step to start only after a clean scan.
+`formal/FuzzSeeds.cfg` generates 156 states and finds 106 distinct states.
+The depth of that search is 7.
+Each of its six properties has a broken config that violates that property.
+`formal/ComparatorChallenges/FuzzSeeds.lean` states the eight theorems of `formal/FuzzSeeds.lean` as a challenge.
+`CompareConfig` and `SiteCheck` now import their definitions from `formal/ComparatorChallenges/`.
+The challenges of the same names in that directory state their 22 theorems.
+`zig build formal` checks those files with `lake lean`.
+
+`StatxWait` now imports its definitions from `formal/ComparatorChallenges/StatxWaitModel.lean`.
+`formal/ComparatorChallenges/StatxWait.lean` states the 12 theorems of `formal/StatxWait.lean` as a challenge and carries their proofs.
+`zig build formal` checks those files with `lake lean`.
+The challenges `BashNumber`, `CpuFlagsTail` and `ShellBook` in `formal/ComparatorChallenges/` now carry the proofs of their 24 theorems in place of `sorry`.
+Every theorem in the Lean 4 files directly under `formal/` has a challenge, and every challenge carries its proofs.
+`formal/StatxWait.tla` and its configs stay unchanged.
+`formal/StatxWait.cfg` generates 614 states and finds 324 distinct states.
+The depth of that search is 12.
