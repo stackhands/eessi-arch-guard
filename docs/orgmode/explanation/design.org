@@ -50,6 +50,7 @@ Its environment holds only =PATH=/usr/bin:/bin=, =LANG=C=, =LC_ALL=C=, and =HOME
 The task's environment reaches it as data on stdin, each byte as one Latin-1 character, and the helper turns that text back into the same bytes for Lmod, so a path that is not UTF-8 stays the path Lmod opens.
 The module names go to =LMOD_CMD= as arguments, after they pass the check in [[file:../reference/environment.org][Environment variables]], never as text in a shell command.
 It asks =LMOD_CMD= for =python= output, without =BASH_ENV=, =ENV=, =SHELLOPTS=, =BASHOPTS=, =BASH_XTRACEFD= and =PS4=, and Zig applies the environment changes Lmod reports.
+The helper's =SHLVL= follows the release of the =bash= on the =PATH= of the module environment, and an unreadable release follows Bash 5.2.
 [[zig:eessi-arch-guard.guard.restoreMain]] is the helper.
 
 *** The prolog prints the difference

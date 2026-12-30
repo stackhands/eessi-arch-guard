@@ -3,28 +3,7 @@
   adjustLevel and namesWorkingDirectory in zig/guard.zig.
 -/
 
-/-- Bash `adjust_shell_level`: the low 32 bits of the level, or 0 when it is unreadable,
-plus `delta` with 32-bit wrap. A negative sum becomes 0, and a sum of 1000 or more becomes 1. -/
-def adjust (level : Option Int) (delta : Int32) : Int :=
-  let low := Int32.ofInt (level.getD 0)
-  let sum := (low + delta).toInt
-  if sum < 0 then 0 else if sum >= 1000 then 1 else sum
-
-/-- Lmod's python output may replace SHLVL. `keep` means the name was not mentioned. -/
-inductive Touch (α : Type) where
-  | keep
-  | clear
-  | set (value : α)
-  deriving DecidableEq, Repr
-
-def afterSource (started : Int) (touch : Touch Int) : Option Int :=
-  match touch with
-  | Touch.keep => some started
-  | Touch.clear => none
-  | Touch.set value => some value
-
-def shlvl (previous : Option Int) (touch : Touch Int) : Int :=
-  adjust (afterSource (adjust previous 1) touch) (-1)
+import ComparatorChallenges.ShellBookModel
 
 theorem untouched_level_returns :
     shlvl (some 5) Touch.keep = 5 := by
@@ -53,24 +32,6 @@ theorem fragment_level_2147483648_ends_at_one :
 theorem fragment_level_2147483649_ends_at_zero :
     shlvl (some 5) (Touch.set 2147483649) = 0 := by
   decide
-
-inductive Pwd where
-  | old
-  | cwd
-  | logical
-  | set
-  | absent
-  deriving DecidableEq, Repr
-
-def pwdNamed (touch : Touch Unit) (namesDirectory : Bool) : Pwd :=
-  match touch, namesDirectory with
-  | Touch.keep, true => Pwd.logical
-  | Touch.keep, false => Pwd.cwd
-  | Touch.clear, _ => Pwd.absent
-  | Touch.set _, _ => Pwd.set
-
-def pwd (touch : Touch Unit) : Pwd :=
-  pwdNamed touch false
 
 theorem untouched_pwd_is_cwd :
     pwd Touch.keep = Pwd.cwd := by

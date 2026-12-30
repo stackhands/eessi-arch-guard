@@ -57,6 +57,7 @@ pub fn main(init: std.process.Init) !u8 {
     const lmod = try installExe(a, init.io, base, "lmod", args[2]);
     const probe_bin = try installExe(a, init.io, base, "probe", try selfExe(a));
     const tracer = try compileTracer(a, init.io, base);
+    const path = try bashPath(a, init.io, base, cwd, init.environ_map.get("PATH") orelse "/usr/local/bin:/bin:/usr/bin");
     const oracle_run = try std.fmt.allocPrint(a, "{s}/oracle-run.sh", .{base});
     try writeFile(init.io, oracle_run, "source \"$1\" >/dev/null || exit 4\nexec env -0\n");
     const leak = try std.fmt.allocPrint(a, "{s}/startup-leak.sh", .{base});
@@ -96,6 +97,58 @@ pub fn main(init: std.process.Init) !u8 {
             .old_pwd = .foreign,
             .set = "SHLVL=1001",
             .fragment = "SHLVL=1001\n",
+        },
+        .{
+            .name = "a fragment shell level with a trailing newline matches Bash",
+            .incoming = "5",
+            .old_pwd = .foreign,
+            .set = "SHLVL=5\n",
+            .fragment = "SHLVL=$'5\\n'\n",
+        },
+        .{
+            .name = "a fragment shell level with a trailing carriage return matches Bash",
+            .incoming = "5",
+            .old_pwd = .foreign,
+            .set = "SHLVL=5\r",
+            .fragment = "SHLVL=$'5\\r'\n",
+        },
+        .{
+            .name = "a fragment shell level with a trailing vertical tab matches Bash",
+            .incoming = "5",
+            .old_pwd = .foreign,
+            .set = "SHLVL=5\x0b",
+            .fragment = "SHLVL=$'5\\v'\n",
+        },
+        .{
+            .name = "a fragment shell level with a trailing form feed matches Bash",
+            .incoming = "5",
+            .old_pwd = .foreign,
+            .set = "SHLVL=5\x0c",
+            .fragment = "SHLVL=$'5\\f'\n",
+        },
+        .{
+            .name = "an incoming shell level with a trailing newline matches Bash",
+            .incoming = "5\n",
+            .old_pwd = .foreign,
+            .fragment = "true\n",
+        },
+        .{
+            .name = "an incoming shell level with a trailing carriage return matches Bash",
+            .incoming = "5\r",
+            .old_pwd = .foreign,
+            .fragment = "true\n",
+        },
+        .{
+            .name = "an incoming shell level with a trailing vertical tab matches Bash",
+            .incoming = "5\x0b",
+            .old_pwd = .foreign,
+            .fragment = "true\n",
+        },
+        .{
+            .name = "an incoming shell level with a trailing form feed matches Bash",
+            .incoming = "5\x0c",
+            .old_pwd = .foreign,
+            .fragment = "true\n",
         },
         .{
             .name = "a cleared shell level matches Bash",
@@ -140,6 +193,7 @@ pub fn main(init: std.process.Init) !u8 {
             .base = base,
             .oracle_run = oracle_run,
             .leak = leak,
+            .path = path,
             .index = index,
         }, row, &count, &failures);
     }
@@ -158,6 +212,7 @@ const World = struct {
     base: []const u8,
     oracle_run: []const u8,
     leak: []const u8,
+    path: []const u8,
     index: usize,
 };
 
@@ -172,7 +227,8 @@ fn oneRow(a: Allocator, io: std.Io, w: World, row: Row, count: *u32, failures: *
     try writeFile(io, fragment, row.fragment);
 
     var module = std.process.Environ.Map.init(a);
-    try module.put("PATH", "/usr/bin:/bin");
+    try module.put("PATH", w.path);
+    try module.put("EESSI_TEST_BASE_PATH", w.path);
     try module.put("HOME", w.home);
     try module.put("TMPDIR", w.home);
     try module.put("USER", "tester");
@@ -243,6 +299,23 @@ fn oneRow(a: Allocator, io: std.Io, w: World, row: Row, count: *u32, failures: *
         ran.stderr,
     });
     expect(count, failures, row.name, ok, detail);
+}
+
+/// A PATH whose first directory links the `bash` that `search` names,
+/// so the helper reads the same Bash this check runs.
+fn bashPath(a: Allocator, io: std.Io, base: []const u8, cwd: []const u8, search: []const u8) ![]const u8 {
+    var dirs = std.mem.splitScalar(u8, search, ':');
+    while (dirs.next()) |dir| {
+        const root = if (std.fs.path.isAbsolute(dir)) dir else try std.fs.path.join(a, &.{ cwd, dir });
+        const candidate = try std.fmt.allocPrintSentinel(a, "{s}/bash", .{root}, 0);
+        if (linux.errno(linux.faccessat(linux.AT.FDCWD, candidate.ptr, linux.X_OK, 0)) != .SUCCESS) continue;
+        const holder = try std.fmt.allocPrint(a, "{s}/bashbin", .{base});
+        try std.Io.Dir.cwd().createDirPath(io, holder);
+        const link = try std.fmt.allocPrintSentinel(a, "{s}/bash", .{holder}, 0);
+        if (linux.errno(linux.symlink(candidate.ptr, link.ptr)) != .SUCCESS) return error.Symlink;
+        return std.fmt.allocPrint(a, "{s}:/usr/bin:/bin", .{holder});
+    }
+    return error.NoBash;
 }
 
 fn recordOk(seen: []const u8) bool {
@@ -373,7 +446,17 @@ fn jsonString(a: Allocator, out: *std.ArrayList(u8), text: []const u8) !void {
             '"' => try out.appendSlice(a, "\\\""),
             '\\' => try out.appendSlice(a, "\\\\"),
             '\n' => try out.appendSlice(a, "\\n"),
-            else => try out.append(a, ch),
+            '\r' => try out.appendSlice(a, "\\r"),
+            '\t' => try out.appendSlice(a, "\\t"),
+            0x08 => try out.appendSlice(a, "\\b"),
+            0x0c => try out.appendSlice(a, "\\f"),
+            else => {
+                if (ch < 0x20) {
+                    try out.appendSlice(a, try std.fmt.allocPrint(a, "\\u{x:0>4}", .{ch}));
+                } else {
+                    try out.append(a, ch);
+                }
+            },
         }
     }
     try out.append(a, '"');

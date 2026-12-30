@@ -194,7 +194,6 @@ pub fn build(b: *std.Build) void {
     addScoutTlc(b, formal, tla_jar, "formal/EnvRuleLine.tla", "formal/EnvRuleLine-broken-over.cfg", ".zig-cache/tlc-env-rule-over", 12, "Invariant OverSkipped is violated");
     addScoutTlc(b, formal, tla_jar, "formal/EnvRuleLine.tla", "formal/EnvRuleLine-broken-earlier.cfg", ".zig-cache/tlc-env-rule-earlier", 12, "Invariant EarlierStays is violated");
 
-    addScoutLean(b, formal, &lean_pin.step, "CpuFlagsTail.lean", false);
     addScoutLean(b, formal, &lean_pin.step, "broken/FlagTailDropped.lean", true);
     addScoutLean(b, formal, &lean_pin.step, "broken/FlagCompleteKept.lean", true);
     addScoutLean(b, formal, &lean_pin.step, "broken/FlagExactKept.lean", true);
@@ -219,7 +218,6 @@ pub fn build(b: *std.Build) void {
     addScoutTlc(b, formal, tla_jar, "formal/GuardLaunch.tla", "formal/GuardLaunch-broken-apply.cfg", ".zig-cache/tlc-guard-launch-apply", 12, "Invariant NoApplyScript is violated");
     addScoutTlc(b, formal, tla_jar, "formal/GuardLaunch.tla", "formal/GuardLaunch-broken-plain.cfg", ".zig-cache/tlc-guard-launch-plain", 12, "Invariant PlainArchdetectGoesToBash is violated");
 
-    addScoutLean(b, formal, &lean_pin.step, "ShellBook.lean", false);
     addScoutLean(b, formal, &lean_pin.step, "broken/UntouchedLevel.lean", true);
     addScoutLean(b, formal, &lean_pin.step, "broken/HighLevel.lean", true);
     addScoutLean(b, formal, &lean_pin.step, "broken/SourcedLevel.lean", true);
@@ -349,6 +347,15 @@ pub fn build(b: *std.Build) void {
         "CheckConfig.lean",
         "ComparatorChallenges/CheckConfigModel.lean",
         "ComparatorChallenges/CheckConfig.lean",
+        "ShellBook.lean",
+        "ComparatorChallenges/ShellBookModel.lean",
+        "ComparatorChallenges/ShellBook.lean",
+        "CpuFlagsTail.lean",
+        "ComparatorChallenges/CpuFlagsTailModel.lean",
+        "ComparatorChallenges/CpuFlagsTail.lean",
+        "BashNumber.lean",
+        "ComparatorChallenges/BashNumberModel.lean",
+        "ComparatorChallenges/BashNumber.lean",
     }) |file| {
         addLakeLean(b, formal, &lean_pin.step, file);
     }
@@ -365,6 +372,21 @@ pub fn build(b: *std.Build) void {
     addScoutTlc(b, formal, tla_jar, "formal/CheckConfig.tla", "formal/CheckConfig-broken-exit.cfg", ".zig-cache/tlc-check-config-exit", 12, "Invariant ExitFollowsFindings is violated");
     addScoutTlc(b, formal, tla_jar, "formal/CheckConfig.tla", "formal/CheckConfig-broken-write.cfg", ".zig-cache/tlc-check-config-write", 12, "Invariant NoStateWrite is violated");
     addScoutTlc(b, formal, tla_jar, "formal/CheckConfig.tla", "formal/CheckConfig-broken-type.cfg", ".zig-cache/tlc-check-config-type", 12, "Invariant TypeOK is violated");
+
+    addScoutLean(b, formal, &lean_pin.step, "broken/Bash52RejectsNewline.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/Bash53SkipsSpace.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/TrailingWordUnreadable.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/ReleaseFollowsVersion.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/UnknownHostIsBash52.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/HostReadOnlyOnDifference.lean", true);
+    addScoutTlc(b, formal, tla_jar, "formal/BashNumber.tla", "formal/BashNumber.cfg", ".zig-cache/tlc-bash-number", 0, "No error has been found.");
+    addScoutTlc(b, formal, tla_jar, "formal/BashNumber.tla", "formal/BashNumber-broken-old.cfg", ".zig-cache/tlc-bash-number-old", 12, "Invariant OldRejectsNewline is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/BashNumber.tla", "formal/BashNumber-broken-new.cfg", ".zig-cache/tlc-bash-number-new", 12, "Invariant NewSkipsNewline is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/BashNumber.tla", "formal/BashNumber-broken-word.cfg", ".zig-cache/tlc-bash-number-word", 12, "Invariant WordUnreadable is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/BashNumber.tla", "formal/BashNumber-broken-release.cfg", ".zig-cache/tlc-bash-number-release", 12, "Invariant ReleaseFollowsHost is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/BashNumber.tla", "formal/BashNumber-broken-unknown.cfg", ".zig-cache/tlc-bash-number-unknown", 12, "Invariant UnknownHostIsOld is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/BashNumber.tla", "formal/BashNumber-broken-read.cfg", ".zig-cache/tlc-bash-number-read", 12, "Invariant ReadOnlyOnDifference is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/BashNumber.tla", "formal/BashNumber-broken-type.cfg", ".zig-cache/tlc-bash-number-type", 12, "Invariant TypeOK is violated");
 
     const comparator_mode = b.option([]const u8, "comparator-mode", "auto, comparator or fallback") orelse "auto";
     if (!std.mem.eql(u8, comparator_mode, "auto") and !std.mem.eql(u8, comparator_mode, "comparator") and !std.mem.eql(u8, comparator_mode, "fallback")) {

@@ -1,0 +1,24 @@
+{
+  "challenge_module": "ComparatorChallenges.ShellBook",
+  "solution_module": "ShellBook",
+  "theorem_names": [
+    "untouched_level_returns",
+    "high_level_resets",
+    "sourced_level_drops",
+    "cleared_level_is_zero",
+    "fragment_level_1001_ends_at_one",
+    "fragment_level_2147483648_ends_at_one",
+    "fragment_level_2147483649_ends_at_zero",
+    "untouched_pwd_is_cwd",
+    "logical_pwd_stays",
+    "set_pwd_stays",
+    "cleared_pwd_is_absent"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ],
+  "enable_nanoda": false
+}

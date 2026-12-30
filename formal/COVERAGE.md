@@ -504,3 +504,27 @@ Each of its seven properties has a broken config that violates that property.
 `EnvRuleLine`, `Explain` and `GuardLaunch` now import their definitions from `formal/ComparatorChallenges/`.
 The challenges of the same names in that directory state their 18 theorems.
 `zig build formal` checks those files with `lake lean`.
+
+`formal/BashNumber.lean` covers `bashNumber`, `bashReleaseIn`, `hostBashRelease` and `hostShlvlAfter` in `zig/guard.zig`.
+`bash52_rejects_trailing_newline` says Bash 5.2 refuses a trailing newline and skips a trailing space and tab.
+`bash53_skips_trailing_space` says Bash 5.3 skips a trailing newline, carriage return, vertical tab and form feed.
+`trailing_word_is_unreadable` says neither release reads a level with a word after the digits.
+`release_follows_version` says 5.3 and later releases use the Bash 5.3 parser and earlier releases use the Bash 5.2 parser.
+`unknown_host_is_bash52` says a host without a readable version uses the Bash 5.2 parser.
+`host_read_only_on_difference` says the host is read only when the two parsers disagree, and the result follows that host.
+Six files in `formal/broken` each change that model and keep one theorem word for word.
+`lean` must reject each of them.
+The Temporal Logic of Actions model `formal/BashNumber.tla` covers the same functions for three hosts and four tails.
+`TypeOK` requires every variable to stay in its declared set.
+`OldRejectsNewline` requires a Bash 5.2 host to refuse a trailing newline.
+`NewSkipsNewline` requires a Bash 5.3 host to read a level with a trailing newline.
+`WordUnreadable` requires every host to refuse a trailing word.
+`ReleaseFollowsHost` requires the chosen release to follow the host.
+`UnknownHostIsOld` requires an unknown host to refuse a trailing newline.
+`ReadOnlyOnDifference` requires the host to be read only for a trailing newline.
+`formal/BashNumber.cfg` generates 48 states and finds 36 distinct states.
+Each of its seven properties has a broken config that violates that property.
+`formal/ComparatorChallenges/BashNumber.lean` states the six theorems of `formal/BashNumber.lean` as a challenge.
+`ShellBook` and `CpuFlagsTail` now import their definitions from `formal/ComparatorChallenges/`.
+The challenges of the same names in that directory state their 18 theorems.
+`zig build formal` checks those files with `lake lean`.

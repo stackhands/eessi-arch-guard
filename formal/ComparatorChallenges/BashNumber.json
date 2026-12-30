@@ -1,0 +1,19 @@
+{
+  "challenge_module": "ComparatorChallenges.BashNumber",
+  "solution_module": "BashNumber",
+  "theorem_names": [
+    "bash52_rejects_trailing_newline",
+    "bash53_skips_trailing_space",
+    "trailing_word_is_unreadable",
+    "release_follows_version",
+    "unknown_host_is_bash52",
+    "host_read_only_on_difference"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ],
+  "enable_nanoda": false
+}

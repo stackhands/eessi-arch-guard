@@ -109,6 +109,12 @@ and output that does not fails with =archdetect-failed=.
 The helper starts with only =PATH=/usr/bin:/bin=, =LANG=C=, =LC_ALL=C=, and =HOME=, =TMPDIR= and =EESSI_ARCH_GUARD_WORKDIR=, which all name its private directory.
 The task's environment reaches it as data in its request.
 
+The helper reads =SHLVL= as the =bash= on the =PATH= of the module environment reads it.
+Bash 5.2 and earlier skip only a trailing space or tab after the digits.
+Bash 5.3 and later skip any trailing white space, such as a newline, a carriage return, a vertical tab or a form feed.
+The helper reads the version string inside that =bash= only when the two releases leave different levels.
+Without a readable version string, the helper reads =SHLVL= as Bash 5.2 does.
+
 ** SitePackage.lua and --check-mount
 
 The shipped Lmod hook (=share/lmod/SitePackage.lua=) and client mount check (=eessi-arch-guard --check-mount=, also started by =share/sitepath.py=) read these variables from the environment:
