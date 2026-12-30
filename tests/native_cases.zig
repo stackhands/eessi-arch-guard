@@ -491,7 +491,8 @@ fn excludedFamilyCpu(d: *Driver) !void {
     const other = if (cpu == 1) @as(usize, 2) else 1;
     try write(d.io, s.cpuinfo, try processorInfo(d.a, spr_cpuinfo, other));
     const ran = try run(d, &.{ d.guard, "--strict", "--json" }, &e, null, null);
-    const excluded = ran.code == 78 and contains(ran.stdout, "\"cause\":\"no-software-dir\"") and contains(ran.stdout, "\"target\":null");
+    const excluded = ran.code == 78 and contains(ran.stdout, "\"cause\": \"no-software-dir\"") and
+        contains(ran.stdout, "\"decision\": \"failed\"") and contains(ran.stdout, "\"now\": null");
     d.expect("an excluded processor cannot select a software tree", excluded, ran.stdout);
 }
 
