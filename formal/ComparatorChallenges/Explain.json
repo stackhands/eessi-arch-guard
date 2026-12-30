@@ -1,0 +1,20 @@
+{
+  "challenge_module": "ComparatorChallenges.Explain",
+  "solution_module": "Explain",
+  "theorem_names": [
+    "explained_decision_is_guard_decision",
+    "explained_decision_is_guard_decision_any",
+    "explain_strict_failed_exits_78",
+    "explain_strict_status_any",
+    "empty_recorded_field_is_environment",
+    "present_recorded_field_is_decision",
+    "recorded_field_any"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ],
+  "enable_nanoda": false
+}

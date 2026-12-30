@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Check that the EESSI client repository is a CVMFS mount and that the site
-module path comes first.
+"""Check that the EESSI repository is a CVMFS mount and the site module path comes first.
 
-This runs ``eessi-arch-guard --check-mount`` with the same arguments, so the
-logic lives in the binary. Options: --repo, --site, --eessi, --modulepath,
---mountinfo, --require-input.
+This runs ``eessi-arch-guard --check-mount`` with the same arguments.
+The logic lives in the binary.
+Options include ``--repo``, ``--site``, ``--eessi`` and ``--modulepath``.
+Further options are ``--mountinfo`` and ``--require-input``.
+``--json`` prints one line instead of the text report.
 """
 
 import os

@@ -8,6 +8,7 @@
 //! depth `json.parse` allows, so a document that parser refuses is read
 //! again without that cap.
 const std = @import("std");
+const builtin = @import("builtin");
 const common = @import("zig_common");
 const text = @import("text.zig");
 
@@ -644,6 +645,8 @@ fn unhex(a: Allocator, hex: []const u8) ![]u8 {
 }
 
 test "restore decode vectors match CPython" {
+    // The fuzz runner panics if a test returns without calling std.testing.fuzz.
+    if (builtin.fuzz) return error.SkipZigTest;
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
     const a = arena_state.allocator();
@@ -685,6 +688,7 @@ test "restore decode vectors match CPython" {
 }
 
 test "load rejects excessive JSON nesting depth without stack overflow" {
+    if (builtin.fuzz) return error.SkipZigTest;
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
     const a = arena_state.allocator();

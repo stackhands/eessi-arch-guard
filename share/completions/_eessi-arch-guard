@@ -3,6 +3,7 @@ _arguments \
     '--shell[print bash assignments]' \
     '--strict[exit 78 on a failed decision]' \
     '--dry-run[show the decision without changing anything]' \
+    '--explain[print the recorded and detected targets and the stack action]' \
     '--json[print one line of JSON]' \
     '--chain=[run an existing task prolog first]:path:_files' \
     '--timeout=[bound the decision, in seconds]:seconds:' \
@@ -21,6 +22,8 @@ _arguments \
     '--mountinfo=[mount table to read]:file:_files' \
     '--require-input[refuse install paths that are unset]' \
     '--check-revision[report the cvmfs client revision]' \
+    '--compare-config=[compare the decision under another configuration]:file:_files' \
+    '--check-config=[report the ignored or invalid lines of a configuration]::file:_files' \
     '--stat=[cvmfs_config stat output]:file:_files' \
     '--min=[oldest acceptable revision]:revision:' \
     '(-h --help)'{-h,--help}'[print the usage text]' \

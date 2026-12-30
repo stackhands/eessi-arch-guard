@@ -92,6 +92,10 @@ Any line that starts with =[= ends the block; one that is not =[[env]]= starts a
   A set is left out when the variable already has that value.
 - A variable that is not a shell name (letters, digits and =_=, not starting with a digit) is skipped, as is one the guard never touches: =SLURM_*=, =BASH_FUNC_*=, and shell-internal names such as =PWD=, =OLDPWD=, =SHLVL=, =TMPDIR=, =IFS= and =BASH_ENV=.
   A value with a NUL byte is skipped, and one with a line break too unless the guard runs with =--shell=.
+  A set whose =export= line is longer than 4094 bytes with the newline included is skipped in prolog output.
+  An unset whose =unset= line is longer than that length is skipped the same way.
+  A line of 4094 bytes is kept.
+  =--shell= and =--json= keep the long value.
   A skipped line gives no message.
 
 #+begin_example
@@ -106,6 +110,37 @@ unset = OMPI_MCA_btl_openib_allow_ib
 #+end_example
 
 On a task whose CPU target starts with =x86_64/amd/= and that has no accelerator target, this sets =UCX_TLS= to =rc,sm,self= and unsets =OMPI_MCA_btl_openib_allow_ib=.
+
+** Check a file
+
+=eessi-arch-guard --check-config FILE= prints one =line N: reason= line for each line of =FILE= that is ignored or refused.
+Without =FILE=, it reads the first of the two paths above that exists.
+The file may be owned by any user, so a draft can be checked before it is installed.
+The check reads only a regular file and refuses a symbolic link.
+The check runs no chain, writes no cache and sends no syslog event.
+Exit 0 means no line is reported, exit 1 means a line is reported, and exit 2 means a read error.
+A call still running 5 seconds after the time limit and a =SIGTERM= also exit 2.
+A bad =--timeout= keeps the default limit and is reported on stderr after the read.
+A line has at most one finding.
+The site package reads =hide_toolchains=, =warn_accel_mismatch= and =usage_tracking= on any line of the file.
+A refused value is reported ahead of a duplicate key.
+=chain= is checked only for an absolute path, and =eb_stack= is not looked up, so a draft can be checked on another host.
+
+| Reason | Meaning |
+|--------+---------|
+| =no equals sign on this line= | The line has no ===. |
+| =empty key= | The text before the === is empty. |
+| =key is not UTF-8= | The key is not UTF-8. |
+| =unknown key= | The key is outside the keys above and the site package keys, or outside the keys of an =[[env]]= block. |
+| =duplicate key= | The key was given before in the settings, in the same block, or anywhere in the file for a site package key. Repeated =unset= lines are allowed. |
+| =value is not UTF-8= | The value of a setting is not UTF-8. |
+| =invalid value= | The guard or the site package refuses the value. |
+| =unknown section= | A line that starts with =[= is not =[[env]]=. |
+| =line in an unknown section= | The line follows an unknown section and holds no site package key. |
+| =invalid variable name= | The variable name breaks the shell naming rule. |
+| =protected variable= | The guard never touches the variable. |
+| =prolog line longer than 4094 bytes= | The prolog line of the variable is longer than 4094 bytes. |
+| =empty [[env]] block= | The block sets and unsets no variable. The finding names the =[[env]]= line. |
 
 ** See also
 

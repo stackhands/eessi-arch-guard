@@ -1,0 +1,18 @@
+{
+  "challenge_module": "ComparatorChallenges.EnvRuleLine",
+  "solution_module": "EnvRuleLine",
+  "theorem_names": [
+    "exact_export_kept",
+    "over_export_skipped",
+    "exact_unset_kept",
+    "over_unset_skipped",
+    "earlier_and_exact_stay"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ],
+  "enable_nanoda": false
+}

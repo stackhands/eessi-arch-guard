@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://stackhands.github.io/eessi-arch-guard/reference/json/check-mount.schema.json",
+  "title": "eessi-arch-guard --check-mount --json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "kind",
+    "repo",
+    "mount",
+    "fstype",
+    "order",
+    "site",
+    "eessi",
+    "message",
+    "exit",
+    "exit_semantic"
+  ],
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "kind": { "type": "string", "const": "check-mount" },
+    "repo": { "type": ["string", "null"] },
+    "mount": {
+      "type": ["string", "null"],
+      "enum": ["cvmfs", "other", "absent", "device-mismatch", null]
+    },
+    "fstype": { "type": ["string", "null"] },
+    "order": {
+      "type": ["string", "null"],
+      "enum": [
+        "site_first",
+        "eessi_first",
+        "site_missing",
+        "eessi_missing",
+        "both_missing",
+        "same",
+        null
+      ]
+    },
+    "site": { "type": ["string", "null"] },
+    "eessi": { "type": ["string", "null"] },
+    "message": { "type": ["string", "null"] },
+    "exit": { "type": "integer", "minimum": 0, "maximum": 255 },
+    "exit_semantic": {
+      "type": "string",
+      "enum": ["ok", "failed", "invalid"]
+    }
+  }
+}

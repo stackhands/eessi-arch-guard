@@ -19,6 +19,9 @@ graniterapids_d novalake pantherlake sapphirerapids sierraforest tremont
 - They are the GCC =-march= targets whose instruction set includes =PTA_WAITPKG= in =gcc/config/i386/i386.h=: those of GCC 15.2.0, and =novalake= from GCC 16.
 - The flags are those of the =flags= lines of =/proc/cpuinfo=, or of =EESSI_PROC_CPUINFO=, limited to the processors the task may run on; a flag counts only when every one of them has it.
   When the file cannot be read, no processor has the flag.
+  The read keeps at most 16 MiB.
+  A flags line that ends at or before that limit is kept.
+  A line cut by that limit is left out.
 - No other flag is checked beyond the specification.
 
 ** Flags the specification leaves unchecked

@@ -1,0 +1,20 @@
+{
+  "challenge_module": "ComparatorChallenges.CpuFlagsTail",
+  "solution_module": "CpuFlagsTail",
+  "theorem_names": [
+    "cpuinfo_read_max_is_16_mib",
+    "tail_dropped",
+    "complete_kept",
+    "exact_kept",
+    "newline_at_cap_kept",
+    "cut_without_newline_is_empty",
+    "short_file_kept"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ],
+  "enable_nanoda": false
+}

@@ -53,6 +53,12 @@ Slurm starts a =TaskProlog= with no arguments, so these settings come from a con
 
 ** Check that it worked
 
+=eessi-arch-guard --check-config= reports each line of the configuration file that the guard or the site package ignores or refuses.
+It accepts the site package keys on any line of the file.
+It exits 0 when it reports no line.
+It reads a regular file and refuses a symbolic link.
+[[file:../reference/configuration.org][The configuration file]] lists the reasons.
+
 Run the prolog as Slurm would, with no arguments, in an environment that holds only =PATH=, and print its exit status:
 
 #+begin_src bash

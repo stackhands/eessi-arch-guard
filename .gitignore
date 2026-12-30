@@ -10,6 +10,9 @@ docs/examples/_work/
 src/eessi-arch-guard.conf
 .zig-cache/
 zig-out/
+formal/*_TTrace_*
+/formal/.lake/
+/states/
 zig-pkg/
 
 # Documentation build (docs-plan template): generated, never committed.
@@ -31,3 +34,7 @@ src/eessi_arch_guard/*.so
 
 # Static manual badges
 !docs/source/_static/badges/*-badge.svg
+
+/tests/stubs/eessi_archdetect.sh
+/tests/stubs/nvidia-smi
+/tests/fake_lmod

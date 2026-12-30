@@ -361,11 +361,24 @@ fn runExe(c: *Ctx, exe: []const u8, argv: []const []const u8, envp: proc.Envp, i
     return .{ .code = r.term.code(), .stdout = r.stdout, .stderr = r.stderr };
 }
 
-fn runBash(c: *Ctx, args: []const []const u8, env: Map, why: *[]const u8) RunError!Ran {
+fn executableFile(path: []const u8) bool {
+    var zb: [sys.path_max:0]u8 = undefined;
+    const z = sys.z(&zb, path) catch return false;
+    return linux.errno(linux.faccessat(linux.AT.FDCWD, z.ptr, linux.X_OK, 0)) == .SUCCESS;
+}
+
+/// EESSI's own eessi_archdetect.sh stays an external Bash program.
+/// An executable file is executed as itself, so the kernel follows its interpreter.
+/// A file this user may not execute is handed to `bash --noprofile --norc --`.
+fn runArchdetect(c: *Ctx, args: []const []const u8, env: Map, why: *[]const u8) RunError!Ran {
+    const stripped = envmap.stripStartup(c.arena, env) catch return error.Unexpected;
+    const script = args[0];
+    if (executableFile(script)) {
+        return runCaptured(c, args, stripped, null, c.limit != null, why);
+    }
     var argv: std.ArrayList([]const u8) = .empty;
     argv.appendSlice(c.arena, &.{ "bash", "--noprofile", "--norc", "--" }) catch return error.Unexpected;
     argv.appendSlice(c.arena, args) catch return error.Unexpected;
-    const stripped = envmap.stripStartup(c.arena, env) catch return error.Unexpected;
     return runCaptured(c, argv.items, stripped, null, c.limit != null, why);
 }
 
@@ -449,7 +462,15 @@ fn parseCpuLine(arena: Allocator, stdout: []const u8) Allocator.Error!?[]const [
     return parts.items;
 }
 
-/// read_cpu_flags: the flags every `flags:` line of a cpuinfo file shares.
+fn completeCpuinfo(data: []const u8, saw_past_cap: bool) []const u8 {
+    if (!saw_past_cap or data.len == 0 or data[data.len - 1] == '\n') return data;
+    const nl = std.mem.lastIndexOfScalar(u8, data, '\n') orelse return data[0..0];
+    return data[0 .. nl + 1];
+}
+
+/// read_cpu_flags: the flags every complete `flags:` line of a cpuinfo file shares.
+/// The read keeps at most 16 MiB.
+/// A line the cap cuts is left out.
 pub fn readCpuFlags(arena: Allocator, path: []const u8) []const []const u8 {
     if (path.len == 0) return &.{};
     const fd = sys.openat(fsx.cwd, path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true, .NOFOLLOW = true }, 0) catch return &.{};
@@ -459,13 +480,26 @@ pub fn readCpuFlags(arena: Allocator, path: []const u8) []const []const u8 {
     if (st.uid != sys.getuid() and st.uid != 0) return &.{};
     var data: std.ArrayList(u8) = .empty;
     var buf: [64 * 1024]u8 = undefined;
+    var saw_past_cap = false;
     while (data.items.len < cpuinfo_read_max) {
         const n = sys.read(fd, &buf) catch return &.{};
         if (n == 0) break;
-        data.appendSlice(arena, buf[0..@min(n, cpuinfo_read_max - data.items.len)]) catch return &.{};
+        const room = cpuinfo_read_max - data.items.len;
+        const take = @min(n, room);
+        data.appendSlice(arena, buf[0..take]) catch return &.{};
+        if (n > room) {
+            saw_past_cap = true;
+            break;
+        }
     }
+    if (!saw_past_cap and data.items.len == cpuinfo_read_max) {
+        var probe: [1]u8 = undefined;
+        const extra = sys.read(fd, &probe) catch return &.{};
+        if (extra != 0) saw_past_cap = true;
+    }
+    const body = completeCpuinfo(data.items, saw_past_cap);
     var common_set: ?std.StringArrayHashMapUnmanaged(void) = null;
-    var it = std.mem.splitScalar(u8, data.items, '\n');
+    var it = std.mem.splitScalar(u8, body, '\n');
     while (it.next()) |line| {
         var i: usize = foldedWord(line, "flags") orelse continue;
         while (i < line.len and (line[i] == ' ' or line[i] == '\t')) i += 1;
@@ -705,10 +739,44 @@ fn hasCgroupController(controllers: []const u8, wanted: []const u8) bool {
     return false;
 }
 
+/// The directory that `rel` names under `base`, with empty, `.` and `..`
+/// components resolved. Null when a `..` climbs above `base` or `rel` holds
+/// a NUL byte.
+fn confinedDir(arena: Allocator, base: []const u8, rel: []const u8) ?[]const u8 {
+    if (std.mem.findScalar(u8, rel, 0) != null) return null;
+    var kept: std.ArrayList([]const u8) = .empty;
+    var it = std.mem.splitScalar(u8, rel, '/');
+    while (it.next()) |part| {
+        if (part.len == 0 or std.mem.eql(u8, part, ".")) continue;
+        if (std.mem.eql(u8, part, "..")) {
+            if (kept.items.len == 0) return null;
+            _ = kept.pop();
+            continue;
+        }
+        kept.append(arena, part) catch return null;
+    }
+    const root = trimMount(base);
+    var out: std.ArrayList(u8) = .empty;
+    if (!std.mem.eql(u8, root, "/")) out.appendSlice(arena, root) catch return null;
+    for (kept.items) |part| {
+        out.append(arena, '/') catch return null;
+        out.appendSlice(arena, part) catch return null;
+    }
+    if (out.items.len == 0) return "/";
+    return out.items;
+}
+
+/// True when a component of `path` is `..` or `path` holds a NUL byte.
+fn climbsOut(path: []const u8) bool {
+    if (std.mem.findScalar(u8, path, 0) != null) return true;
+    var it = std.mem.splitScalar(u8, path, '/');
+    while (it.next()) |part| if (std.mem.eql(u8, part, "..")) return true;
+    return false;
+}
+
 fn cgroupDirectoriesFrom(arena: Allocator, cgroup_text: []const u8, cgroup_root: []const u8) []const []const u8 {
     const trimmed_root = std.mem.trimEnd(u8, cgroup_root, "/");
     const root = if (trimmed_root.len == 0) "/" else trimmed_root;
-    const base = if (std.mem.eql(u8, root, "/")) "" else root;
     var dirs: std.ArrayList([]const u8) = .empty;
     var it = std.mem.splitScalar(u8, cgroup_text, '\n');
     while (it.next()) |raw_line| {
@@ -723,12 +791,14 @@ fn cgroupDirectoriesFrom(arena: Allocator, cgroup_text: []const u8, cgroup_root:
         }
         const rel = if (std.mem.eql(u8, path, "/")) "" else path;
         if (std.mem.eql(u8, hier, "0") and controllers.len == 0) {
-            const full = std.fmt.allocPrint(arena, "{s}{s}", .{ base, rel }) catch return &.{};
-            dirs.append(arena, if (full.len == 0) "/" else full) catch return &.{};
+            const full = confinedDir(arena, root, rel) orelse continue;
+            dirs.append(arena, full) catch return &.{};
         } else if (hasCgroupController(controllers, "cpuset")) {
-            dirs.append(arena, std.fmt.allocPrint(arena, "{s}/cpuset{s}", .{ base, rel }) catch return &.{}) catch return &.{};
-            const full = std.fmt.allocPrint(arena, "{s}{s}", .{ base, rel }) catch return &.{};
-            dirs.append(arena, if (full.len == 0) "/" else full) catch return &.{};
+            const cpuset_root = if (std.mem.eql(u8, root, "/")) "/cpuset" else std.fmt.allocPrint(arena, "{s}/cpuset", .{root}) catch return &.{};
+            const cpuset_dir = confinedDir(arena, cpuset_root, rel) orelse continue;
+            const full = confinedDir(arena, root, rel) orelse continue;
+            dirs.append(arena, cpuset_dir) catch return &.{};
+            dirs.append(arena, full) catch return &.{};
         }
     }
     return dirs.items;
@@ -828,17 +898,6 @@ fn mountRel(mount_root: []const u8, cgroup_path: []const u8) ?[]const u8 {
     return null;
 }
 
-fn joinMount(arena: Allocator, point: []const u8, rel: []const u8) ?[]const u8 {
-    const base = trimMount(point);
-    if (rel.len == 0) return base;
-    if (std.mem.eql(u8, base, "/")) {
-        if (rel[0] == '/') return rel;
-        return std.fmt.allocPrint(arena, "/{s}", .{rel}) catch null;
-    }
-    if (rel[0] == '/') return std.fmt.allocPrint(arena, "{s}{s}", .{ base, rel }) catch null;
-    return std.fmt.allocPrint(arena, "{s}/{s}", .{ base, rel }) catch null;
-}
-
 fn parseCgroupMounts(arena: Allocator, mount_text: []const u8) ?[]const CgroupMount {
     var mounts: std.ArrayList(CgroupMount) = .empty;
     const sep = common.simd.Finder.init(" - ");
@@ -909,7 +968,7 @@ fn tryCgroupMounts(
         }
         usable = true;
         const rel = mountRel(mount.root, cgroup_path) orelse continue;
-        const directory = joinMount(arena, mount.point, rel) orelse return null;
+        const directory = confinedDir(arena, mount.point, rel) orelse continue;
         if (walkCpuset(arena, directory, trimMount(mount.point))) |set| {
             hit.set = set;
             return hit;
@@ -922,6 +981,7 @@ fn tryCgroupMounts(
 /// The cgroup v2 boundary: at most 64 parents, and the directory stays
 /// equal to `root` or inside `root` + "/". `root` "/" allows any absolute path.
 fn walkCpuset(arena: Allocator, start: []const u8, root: []const u8) ?CpuSet {
+    if (climbsOut(start)) return null;
     var directory = start;
     var hop: usize = 0;
     while (hop < 64 and (std.mem.eql(u8, directory, root) or std.mem.startsWith(u8, directory, root) and (std.mem.eql(u8, root, "/") or directory[root.len] == '/'))) : (hop += 1) {
@@ -973,6 +1033,10 @@ fn cgroupCpusMounted(
     return null;
 }
 
+/// The cpuset of the cgroup named by `proc_cgroup_path`, read under `cgroup_root`.
+/// A NUL byte is refused.
+/// A `..` that climbs above the cgroup root or the cgroup mount is refused.
+/// A `..` that stays inside that root is resolved.
 pub fn cgroupCpusFrom(arena: Allocator, proc_cgroup_path: []const u8, cgroup_root: []const u8) ?CpuSet {
     const trimmed_root = std.mem.trimEnd(u8, cgroup_root, "/");
     const root = if (trimmed_root.len == 0) "/" else trimmed_root;
@@ -1396,7 +1460,7 @@ pub fn probeCpu(c: *Ctx, env: Map) Stop!CpuProbe {
         detect = envmap.clone(c.arena, prepared.child) catch return .{ .status = .@"error", .err = "out of memory" };
         _ = detect.orderedRemove("EESSI_SOFTWARE_SUBDIR_OVERRIDE");
     }
-    const r = runBash(c, &.{ script, "-a", "cpupath" }, detect, &why) catch |err| switch (err) {
+    const r = runArchdetect(c, &.{ script, "-a", "cpupath" }, detect, &why) catch |err| switch (err) {
         error.Deadline, error.Terminated => |e| return e,
         else => return .{ .status = .@"error", .err = c.arena.print("could not run archdetect: {s}", .{why}) catch "could not run archdetect" },
     };
@@ -1446,7 +1510,7 @@ pub fn probeAccel(c: *Ctx, env: Map) Stop!AccelProbe {
     const script = std.fs.path.join(c.arena, &.{ init, "eessi_archdetect.sh" }) catch return .{ .status = .@"error", .err = "out of memory" };
     if (!isFile(script)) return .{ .status = .@"error", .err = "eessi_archdetect.sh is not available" };
     var why: []const u8 = "";
-    const r = runBash(c, &.{ script, "accelpath" }, env, &why) catch |err| switch (err) {
+    const r = runArchdetect(c, &.{ script, "accelpath" }, env, &why) catch |err| switch (err) {
         error.Deadline, error.Terminated => |e| return e,
         else => return .{ .status = .@"error", .err = c.arena.print("could not run archdetect: {s}", .{why}) catch "could not run archdetect" },
     };
@@ -1646,8 +1710,6 @@ fn buildRequest(c: *Ctx, out: *std.ArrayList(u8), env: Map, eessi: []const u8, m
 
 // ---- the restore helper, helper side -------------------------------------
 
-const apply_sh = "source \"$1\" >/dev/null || exit 4\nexec env -0\n";
-
 const Applied = struct { env: ?Map, err: []const u8 };
 
 /// Which call of `writePrivate` failed.
@@ -1704,64 +1766,344 @@ fn writePrivateNew(path: []const u8, data: []const u8, mode: u32) bool {
     return true;
 }
 
-fn parseEnv0(c: *Ctx, blob: []const u8) Map {
-    var m: Map = .empty;
-    var it = std.mem.splitScalar(u8, blob, 0);
-    while (it.next()) |part| {
-        const eq = std.mem.findScalar(u8, part, '=') orelse continue;
-        m.put(c.arena, part[0..eq], part[eq + 1 ..]) catch main_mod.oom();
-    }
-    return m;
-}
-
 const HelperError = error{Raise};
 
-fn sourceExports(c: *Ctx, module_env: Map, script: []const u8, raised: *[]const u8) HelperError!Applied {
-    var why: []const u8 = "";
-    const base = restoreWorkBase(c, c.env, &why) catch {
-        raised.* = why;
+/// apply_lmod: one Lmod operation through zig_common.lmod.
+/// Lmod is asked for python output, and Zig applies the environment changes.
+fn applyLmod(c: *Ctx, module_env: Map, lmod: []const u8, args: []const []const u8, raised: *[]const u8) HelperError!Applied {
+    const a = c.arena;
+    const stripped = envmap.stripStartup(a, module_env) catch return error.Raise;
+    const envp = envmap.toEnvp(a, stripped) catch {
+        raised.* = "embedded null byte";
         return error.Raise;
     };
-    const tmp = mkdtemp(c, base, &why) orelse {
-        raised.* = why;
-        return error.Raise;
+    const exe = fsx.absPath(a, lmod) catch |err| switch (err) {
+        error.OutOfMemory => main_mod.oom(),
+        else => lmod,
     };
-    defer rmtree(c, tmp);
-    const fragment = std.fs.path.join(c.arena, &.{ tmp, "fragment.sh" }) catch return error.Raise;
-    const apply = std.fs.path.join(c.arena, &.{ tmp, "apply.sh" }) catch return error.Raise;
-    var step: PrivateStep = .open;
-    writePrivate(fragment, script, 0o600, &step) catch |err| {
-        raised.* = privateFailure(c, err, fragment, step);
+    if (!std.fs.path.isAbsolute(exe)) {
+        raised.* = notFound(c, lmod);
         return error.Raise;
-    };
-    writePrivate(apply, apply_sh, 0o700, &step) catch |err| {
-        raised.* = privateFailure(c, err, apply, step);
-        return error.Raise;
-    };
-    const stripped = envmap.stripStartup(c.arena, module_env) catch return error.Raise;
-    const r = runCaptured(c, &.{ "bash", "--noprofile", "--norc", "--", apply, fragment }, stripped, null, false, &why) catch {
-        raised.* = why;
-        return error.Raise;
-    };
-    if (r.code != 0) {
-        const e = decodeReplace(c, r.stderr);
-        return .{ .env = null, .err = if (e.len > 0) e else c.arena.print("apply exited {d}", .{exitShown(r.code)}) catch "apply failed" };
     }
-    return .{ .env = parseEnv0(c, r.stdout), .err = "" };
+    const res = common.lmod.runOp(a, exe, envp, args[0], args[1..], .{
+        .stdout_limit = 64 << 20,
+        .stderr_limit = 1 << 20,
+        .timeout_ms = null,
+    }) catch |err| {
+        raised.* = pytext.osError(a, err, lmod) catch main_mod.oom();
+        return error.Raise;
+    };
+    if (res.term.code() != 0) return .{ .env = null, .err = decodeReplace(c, res.stderr) };
+    var next = envmap.clone(a, stripped) catch main_mod.oom();
+    var touch: ShlvlTouch = .keep;
+    var pwd_touched = false;
+    for (res.changes) |change| {
+        if (std.mem.eql(u8, change.name, "SHLVL")) {
+            touch = if (change.value) |value| .{ .set = value } else .clear;
+        } else if (std.mem.eql(u8, change.name, "PWD")) {
+            pwd_touched = true;
+        }
+        if (change.value) |value| {
+            next.put(a, change.name, value) catch main_mod.oom();
+        } else {
+            _ = next.orderedRemove(change.name);
+        }
+    }
+    const level = hostShlvlAfter(a, stripped, stripped.get("SHLVL"), touch);
+    next.put(a, "SHLVL", formatLevel(a, level)) catch main_mod.oom();
+    // zig_common.lmod.parsePython skips os.chdir.
+    // A PWD assignment in the fragment is the directory change this helper applies.
+    // Bash 5.2 keeps an absolute PWD whose st_dev and st_ino match `.`.
+    // A symlink path, a trailing slash, and `/./` stay.
+    // Bash 5.2.21 enters POSIX mode and binds the canonical PWD when
+    // POSIXLY_CORRECT or POSIX_PEDANTIC is set in the environment at
+    // startup, so `/x/link/` and `/x/link/./` become `/x/link`.
+    // The symlink component stays.
+    // This helper keeps the trailing slash and `/./`.
+    if (!pwd_touched and !namesWorkingDirectory(next.get("PWD"))) {
+        var cwd_buf: [sys.path_max]u8 = undefined;
+        const got = linux.getcwd(&cwd_buf, cwd_buf.len);
+        if (linux.errno(got) == .SUCCESS) {
+            const cwd = std.mem.sliceTo(@as([*:0]const u8, @ptrCast(&cwd_buf)), 0);
+            next.put(a, "PWD", a.dupe(u8, cwd) catch main_mod.oom()) catch main_mod.oom();
+        }
+    }
+    return .{ .env = next, .err = "" };
 }
 
-fn applyLmod(c: *Ctx, module_env: Map, lmod: []const u8, args: []const []const u8, raised: *[]const u8) HelperError!Applied {
-    var argv: std.ArrayList([]const u8) = .empty;
-    argv.appendSlice(c.arena, &.{ lmod, "bash" }) catch return error.Raise;
-    argv.appendSlice(c.arena, args) catch return error.Raise;
-    const stripped = envmap.stripStartup(c.arena, module_env) catch return error.Raise;
-    var why: []const u8 = "";
-    const r = runCaptured(c, argv.items, stripped, null, false, &why) catch {
-        raised.* = why;
-        return error.Raise;
+/// What the sourced fragment did to SHLVL. `keep` means the name was absent
+/// from Lmod's python output.
+const ShlvlTouch = union(enum) { keep, clear, set: []const u8 };
+
+/// SHLVL after Bash 5.2 runs `bash --noprofile --norc -- apply.sh`.
+/// Bash binds the level at startup, the sourced fragment may replace it, and
+/// exec adjusts it. An unreadable level counts as 0.
+fn shlvlAfter(incoming: ?[]const u8, touch: ShlvlTouch) i64 {
+    return shlvlAfterFor(incoming, touch, .bash52);
+}
+
+/// SHLVL after `release` runs the same apply script.
+fn shlvlAfterFor(incoming: ?[]const u8, touch: ShlvlTouch, release: BashRelease) i64 {
+    var level: ?i64 = adjustLevel(if (incoming) |raw| bashNumber(raw, release) else null, 1);
+    switch (touch) {
+        .keep => {},
+        .clear => level = null,
+        .set => |raw| level = bashNumber(raw, release),
+    }
+    return adjustLevel(level, -1);
+}
+
+/// SHLVL after the Bash that `env`'s PATH names.
+/// That Bash is read only when Bash 5.2 and Bash 5.3 leave different levels.
+fn hostShlvlAfter(a: Allocator, env: Map, incoming: ?[]const u8, touch: ShlvlTouch) i64 {
+    const old = shlvlAfterFor(incoming, touch, .bash52);
+    const new = shlvlAfterFor(incoming, touch, .bash53);
+    if (old == new) return old;
+    return switch (hostBashRelease(a, env)) {
+        .bash52 => old,
+        .bash53 => new,
     };
-    if (r.code != 0) return .{ .env = null, .err = decodeReplace(c, r.stderr) };
-    return sourceExports(c, module_env, r.stdout, raised);
+}
+
+/// The Bash release whose number parser reads SHLVL.
+/// `bash52` stands for every release before 5.3.
+/// `bash53` stands for 5.3 and later.
+pub const BashRelease = enum { bash52, bash53 };
+
+/// The release of the `bash` on `env`'s PATH.
+/// A missing or unreadable `bash`, or one without a version string, is `bash52`.
+fn hostBashRelease(a: Allocator, env: Map) BashRelease {
+    const path = resolvePath(a, "bash", env) orelse return .bash52;
+    const opened = fsx.openRegularNoAtime(fsx.cwd, path, true) catch return .bash52;
+    defer sys.close(opened.fd);
+    var buf: [64 * 1024]u8 = undefined;
+    var held: usize = 0;
+    var total: usize = 0;
+    while (total < bash_read_max) {
+        const n = sys.read(opened.fd, buf[held..]) catch return .bash52;
+        if (n == 0) return bashReleaseIn(buf[0..held]) orelse .bash52;
+        total += n;
+        const filled = held + n;
+        if (std.mem.indexOf(u8, buf[0..filled], bash_version_mark)) |at| {
+            if (filled - at >= bash_version_span) return bashReleaseIn(buf[at..filled]) orelse .bash52;
+            std.mem.copyForwards(u8, &buf, buf[at..filled]);
+            held = filled - at;
+            continue;
+        }
+        held = @min(filled, bash_version_mark.len - 1);
+        std.mem.copyForwards(u8, &buf, buf[filled - held .. filled]);
+    }
+    return bashReleaseIn(buf[0..held]) orelse .bash52;
+}
+
+const bash_read_max = 64 << 20;
+const bash_version_mark = "@(#)Bash version ";
+const bash_version_span = bash_version_mark.len + 16;
+
+/// The release named by the `@(#)Bash version MAJOR.MINOR.` string that
+/// Bash's `support/mkversion.sh` writes into the binary.
+/// Null when `bytes` holds no such string.
+pub fn bashReleaseIn(bytes: []const u8) ?BashRelease {
+    const at = std.mem.indexOf(u8, bytes, bash_version_mark) orelse return null;
+    var i = at + bash_version_mark.len;
+    const major = versionPart(bytes, &i) orelse return null;
+    const minor = versionPart(bytes, &i) orelse return null;
+    if (major > 5 or (major == 5 and minor >= 3)) return .bash53;
+    return .bash52;
+}
+
+fn versionPart(bytes: []const u8, i: *usize) ?u32 {
+    const start = i.*;
+    var value: u32 = 0;
+    while (i.* < bytes.len and std.ascii.isDigit(bytes[i.*])) : (i.* += 1) {
+        if (i.* - start >= 4) return null;
+        value = value * 10 + (bytes[i.*] - '0');
+    }
+    if (i.* == start or i.* >= bytes.len or bytes[i.*] != '.') return null;
+    i.* += 1;
+    return value;
+}
+
+/// Bash `adjust_shell_level`.
+/// The level is the low 32 bits as a signed int.
+/// `delta` is added with 32-bit wrap.
+/// A negative sum becomes 0 and a sum of 1000 or more becomes 1.
+fn adjustLevel(parsed: ?i64, delta: i32) i64 {
+    const n = parsed orelse 0;
+    const bits: i32 = @truncate(n);
+    const sum: i32 = bits +% delta;
+    if (sum < 0) return 0;
+    if (sum >= 1000) return 1;
+    return sum;
+}
+
+/// Bash keeps an absolute PWD whose stat matches stat of the working directory.
+fn namesWorkingDirectory(pwd: ?[]const u8) bool {
+    const path = pwd orelse return false;
+    if (!std.fs.path.isAbsolute(path)) return false;
+    const named = fsx.statAtCached(fsx.cwd, path, true) catch return false;
+    const here = fsx.statAtCached(fsx.cwd, ".", true) catch return false;
+    return named.dev == here.dev and named.ino == here.ino;
+}
+
+/// Bash 5.2 `legal_number` or Bash 5.3 `valid_number`.
+/// Both skip C-locale space at the start and read an optional sign and base-10 digits.
+/// `bash52` skips only trailing space and tab.
+/// `bash53` skips any trailing C-locale space.
+/// Overflow and a trailing word are unreadable.
+pub fn bashNumber(raw: []const u8, release: BashRelease) ?i64 {
+    var i: usize = 0;
+    while (i < raw.len and bashSpace(raw[i])) i += 1;
+    if (i >= raw.len) return null;
+    var negative = false;
+    if (raw[i] == '+' or raw[i] == '-') {
+        negative = raw[i] == '-';
+        i += 1;
+    }
+    if (i >= raw.len or !std.ascii.isDigit(raw[i])) return null;
+    var value: i64 = 0;
+    while (i < raw.len and std.ascii.isDigit(raw[i])) {
+        const digit: i64 = raw[i] - '0';
+        if (value > @divFloor(std.math.maxInt(i64) - digit, 10)) return null;
+        value = value * 10 + digit;
+        i += 1;
+    }
+    while (i < raw.len and trailingSpace(raw[i], release)) i += 1;
+    if (i != raw.len) return null;
+    if (negative and value != 0) return -value;
+    return value;
+}
+
+fn trailingSpace(ch: u8, release: BashRelease) bool {
+    return switch (release) {
+        .bash52 => ch == ' ' or ch == '\t',
+        .bash53 => bashSpace(ch),
+    };
+}
+
+fn bashSpace(ch: u8) bool {
+    return ch == ' ' or ch == '\t' or ch == '\n' or ch == '\r' or ch == 0x0b or ch == 0x0c;
+}
+
+fn formatLevel(a: Allocator, level: i64) []const u8 {
+    return std.fmt.allocPrint(a, "{d}", .{level}) catch main_mod.oom();
+}
+
+test "apply script shell level matches bash exec" {
+    const Row = struct { incoming: ?[]const u8, set: ?[]const u8, clear: bool, want: i64 };
+    const rows = [_]Row{
+        .{ .incoming = null, .set = null, .clear = false, .want = 0 },
+        .{ .incoming = "5", .set = null, .clear = false, .want = 5 },
+        .{ .incoming = "0", .set = null, .clear = false, .want = 0 },
+        .{ .incoming = "998", .set = null, .clear = false, .want = 998 },
+        .{ .incoming = "999", .set = null, .clear = false, .want = 0 },
+        .{ .incoming = "1000", .set = null, .clear = false, .want = 0 },
+        .{ .incoming = "-3", .set = null, .clear = false, .want = 0 },
+        .{ .incoming = "abc", .set = null, .clear = false, .want = 0 },
+        .{ .incoming = "", .set = null, .clear = false, .want = 0 },
+        .{ .incoming = " 5", .set = null, .clear = false, .want = 5 },
+        .{ .incoming = "5 ", .set = null, .clear = false, .want = 5 },
+        .{ .incoming = "+5", .set = null, .clear = false, .want = 5 },
+        .{ .incoming = "08", .set = null, .clear = false, .want = 8 },
+        .{ .incoming = "0005", .set = null, .clear = false, .want = 5 },
+        .{ .incoming = "5abc", .set = null, .clear = false, .want = 0 },
+        .{ .incoming = "5", .set = "7", .clear = false, .want = 6 },
+        .{ .incoming = null, .set = "7", .clear = false, .want = 6 },
+        .{ .incoming = "5", .set = "0", .clear = false, .want = 0 },
+        .{ .incoming = "5", .set = "1", .clear = false, .want = 0 },
+        .{ .incoming = "5", .set = "999", .clear = false, .want = 998 },
+        .{ .incoming = "5", .set = "998", .clear = false, .want = 997 },
+        .{ .incoming = "5", .set = "1000", .clear = false, .want = 999 },
+        .{ .incoming = "5", .set = "abc", .clear = false, .want = 0 },
+        .{ .incoming = "5", .set = "-4", .clear = false, .want = 0 },
+        .{ .incoming = "5", .set = "-0", .clear = false, .want = 0 },
+        .{ .incoming = "5", .set = "+8", .clear = false, .want = 7 },
+        .{ .incoming = "5", .set = "08", .clear = false, .want = 7 },
+        .{ .incoming = "5", .set = " 5", .clear = false, .want = 4 },
+        .{ .incoming = "5", .set = "5 ", .clear = false, .want = 4 },
+        .{ .incoming = "5", .set = "0005", .clear = false, .want = 4 },
+        .{ .incoming = "5", .set = " 08", .clear = false, .want = 7 },
+        .{ .incoming = "5", .set = null, .clear = true, .want = 0 },
+        .{ .incoming = "5", .set = "1001", .clear = false, .want = 1 },
+        .{ .incoming = "5", .set = "2147483648", .clear = false, .want = 1 },
+        .{ .incoming = "5", .set = "2147483649", .clear = false, .want = 0 },
+        .{ .incoming = "5", .set = "5\n", .clear = false, .want = 0 },
+        .{ .incoming = "5", .set = "9223372036854775807", .clear = false, .want = 0 },
+        .{ .incoming = "9223372036854775807", .set = null, .clear = false, .want = 0 },
+        .{ .incoming = "5\n", .set = null, .clear = false, .want = 0 },
+        .{ .incoming = "5\t", .set = null, .clear = false, .want = 5 },
+        .{ .incoming = "\n5", .set = null, .clear = false, .want = 5 },
+    };
+    for (rows) |row| {
+        const touch: ShlvlTouch = if (row.clear) .clear else if (row.set) |raw| .{ .set = raw } else .keep;
+        try std.testing.expectEqual(row.want, shlvlAfter(row.incoming, touch));
+    }
+}
+
+test "bash 5.3 reads a shell level with any trailing space" {
+    const Row = struct { incoming: ?[]const u8, set: ?[]const u8, old: i64, new: i64 };
+    const rows = [_]Row{
+        .{ .incoming = "5", .set = "5\n", .old = 0, .new = 4 },
+        .{ .incoming = "5", .set = "5\r", .old = 0, .new = 4 },
+        .{ .incoming = "5", .set = "5\x0b", .old = 0, .new = 4 },
+        .{ .incoming = "5", .set = "5\x0c", .old = 0, .new = 4 },
+        .{ .incoming = "5", .set = "5 \n\t", .old = 0, .new = 4 },
+        .{ .incoming = "5\n", .set = null, .old = 0, .new = 5 },
+        .{ .incoming = "5", .set = "5 \t", .old = 4, .new = 4 },
+        .{ .incoming = "5", .set = "5\nx", .old = 0, .new = 0 },
+        .{ .incoming = "5", .set = "5\n6", .old = 0, .new = 0 },
+        .{ .incoming = "5", .set = "9223372036854775808\n", .old = 0, .new = 0 },
+    };
+    for (rows) |row| {
+        const touch: ShlvlTouch = if (row.set) |raw| .{ .set = raw } else .keep;
+        try std.testing.expectEqual(row.old, shlvlAfterFor(row.incoming, touch, .bash52));
+        try std.testing.expectEqual(row.new, shlvlAfterFor(row.incoming, touch, .bash53));
+    }
+}
+
+test "the bash version string names the release" {
+    try std.testing.expectEqual(@as(?BashRelease, .bash52), bashReleaseIn("\x00@(#)Bash version 5.2.37(1) release GNU\x00"));
+    try std.testing.expectEqual(@as(?BashRelease, .bash53), bashReleaseIn("\x00@(#)Bash version 5.3.9(1) release GNU\x00"));
+    try std.testing.expectEqual(@as(?BashRelease, .bash53), bashReleaseIn("@(#)Bash version 6.0.0(1) release GNU"));
+    try std.testing.expectEqual(@as(?BashRelease, .bash52), bashReleaseIn("@(#)Bash version 4.4.20(1) release GNU"));
+    try std.testing.expectEqual(@as(?BashRelease, null), bashReleaseIn("@(#)Bash version 5.x"));
+    try std.testing.expectEqual(@as(?BashRelease, null), bashReleaseIn("@(#)Bash version 5.3"));
+    try std.testing.expectEqual(@as(?BashRelease, null), bashReleaseIn("GNU bash, version 5.3.9"));
+}
+
+test "the bash on PATH decides a trailing newline in the shell level" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const base = try @import("scratch_test.zig").alloc(a, "eag-bash");
+    var zb: [sys.path_max:0]u8 = undefined;
+    _ = linux.mkdirat(fsx.cwd, (try sys.z(&zb, base)).ptr, 0o700);
+    defer fsx.deleteTree(a, fsx.cwd, base) catch {};
+    var env: Map = .empty;
+    try env.put(a, "PATH", base);
+    const touch: ShlvlTouch = .{ .set = "5\n" };
+    try std.testing.expectEqual(@as(i64, 0), hostShlvlAfter(a, env, "5", touch));
+
+    const path = try std.fmt.allocPrint(a, "{s}/bash", .{base});
+    const Case = struct { pad: usize, version: []const u8, want: i64 };
+    const cases = [_]Case{
+        .{ .pad = 10, .version = "@(#)Bash version 5.2.21(1) release GNU", .want = 0 },
+        .{ .pad = 10, .version = "@(#)Bash version 5.3.9(1) release GNU", .want = 4 },
+        .{ .pad = 64 * 1024 - 5, .version = "@(#)Bash version 5.3.9(1) release GNU", .want = 4 },
+        .{ .pad = 64 * 1024 - 20, .version = "@(#)Bash version 5.3.9(1) release GNU", .want = 4 },
+        .{ .pad = 10, .version = "no version", .want = 0 },
+    };
+    for (cases) |case| {
+        const body = try a.alloc(u8, case.pad + case.version.len);
+        @memset(body[0..case.pad], 0);
+        @memcpy(body[case.pad..], case.version);
+        const fd = try sys.openat(fsx.cwd, path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o700);
+        try sys.writeAll(fd, body);
+        try sys.fchmod(fd, 0o700);
+        sys.close(fd);
+        try std.testing.expectEqual(case.want, hostShlvlAfter(a, env, "5", touch));
+        try std.testing.expectEqual(@as(i64, 6), hostShlvlAfter(a, env, "5", .{ .set = "7" }));
+    }
 }
 
 /// pinned_env: the environment for loading EESSI pinned to one CPU
@@ -2959,6 +3301,84 @@ test "readCpuFlags rejects a FIFO with buffered cpuinfo" {
     try std.testing.expectEqual(@as(usize, 0), readCpuFlags(a, path).len);
 }
 
+fn writeReg(path: []const u8, data: []const u8) !void {
+    const fd = try sys.openat(fsx.cwd, path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o600);
+    defer sys.close(fd);
+    try sys.writeAll(fd, data);
+}
+
+test "a capped cpuinfo read drops a cut tail and keeps a whole line" {
+    try std.testing.expectEqualStrings("flags : avx2\n", completeCpuinfo("flags : avx2\nflags : wai", true));
+    try std.testing.expectEqualStrings("flags : avx2", completeCpuinfo("flags : avx2", false));
+    try std.testing.expectEqualStrings("flags : avx2\n", completeCpuinfo("flags : avx2\n", true));
+    try std.testing.expectEqualStrings("", completeCpuinfo("flags : wai", true));
+    try std.testing.expectEqualStrings("", completeCpuinfo("", true));
+}
+
+test "readCpuFlags drops a flags line the 16 MiB cap cuts and keeps a whole line" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const base = try @import("scratch_test.zig").alloc(a, "eag-flags-cap");
+    var zb: [sys.path_max:0]u8 = undefined;
+    _ = linux.mkdirat(fsx.cwd, (try sys.z(&zb, base)).ptr, 0o700);
+    defer fsx.deleteTree(a, fsx.cwd, base) catch {};
+
+    const whole = try std.fmt.allocPrint(a, "{s}/whole", .{base});
+    try writeReg(whole, "flags : avx2 waitpkg\nflags : avx2");
+    const whole_flags = readCpuFlags(a, whole);
+    try std.testing.expect(text.inList(whole_flags, "avx2"));
+    try std.testing.expect(!text.inList(whole_flags, "waitpkg"));
+
+    const exact_path = try std.fmt.allocPrint(a, "{s}/exact", .{base});
+    const exact = try std.testing.allocator.alloc(u8, cpuinfo_read_max);
+    defer std.testing.allocator.free(exact);
+    @memset(exact, ' ');
+    const exact_line = "flags : waitpkg";
+    @memcpy(exact[0..exact_line.len], exact_line);
+    try writeReg(exact_path, exact);
+    try std.testing.expect(text.inList(readCpuFlags(a, exact_path), "waitpkg"));
+
+    const edge_extra = "flags : waitpkg\n";
+    const edge_path = try std.fmt.allocPrint(a, "{s}/edge", .{base});
+    const edge = try std.testing.allocator.alloc(u8, cpuinfo_read_max + edge_extra.len);
+    defer std.testing.allocator.free(edge);
+    @memset(edge, 'b');
+    const kept = "\nflags : avx2 fma\n";
+    @memcpy(edge[cpuinfo_read_max - kept.len .. cpuinfo_read_max], kept);
+    @memcpy(edge[cpuinfo_read_max..], edge_extra);
+    try writeReg(edge_path, edge);
+    const edge_flags = readCpuFlags(a, edge_path);
+    try std.testing.expect(text.inList(edge_flags, "avx2"));
+    try std.testing.expect(text.inList(edge_flags, "fma"));
+    try std.testing.expect(!text.inList(edge_flags, "waitpkg"));
+
+    const cut_path = try std.fmt.allocPrint(a, "{s}/cut", .{base});
+    const cut = try std.testing.allocator.alloc(u8, cpuinfo_read_max + 6);
+    defer std.testing.allocator.free(cut);
+    @memset(cut, 'a');
+    const first = "flags : avx2 fma\n";
+    const second = "flags : waitpkg ";
+    @memcpy(cut[0..first.len], first);
+    @memcpy(cut[first.len..][0..second.len], second);
+    @memcpy(cut[cpuinfo_read_max..], "\nzzzz\n");
+    try writeReg(cut_path, cut);
+    const cut_flags = readCpuFlags(a, cut_path);
+    try std.testing.expect(text.inList(cut_flags, "avx2"));
+    try std.testing.expect(text.inList(cut_flags, "fma"));
+    try std.testing.expect(!text.inList(cut_flags, "waitpkg"));
+
+    const only_path = try std.fmt.allocPrint(a, "{s}/only", .{base});
+    const only = try std.testing.allocator.alloc(u8, cpuinfo_read_max + 4);
+    defer std.testing.allocator.free(only);
+    @memset(only, 'a');
+    const head = "flags : waitpkg ";
+    @memcpy(only[0..head.len], head);
+    @memcpy(only[cpuinfo_read_max..], "zz\n\n");
+    try writeReg(only_path, only);
+    try std.testing.expectEqual(@as(usize, 0), readCpuFlags(a, only_path).len);
+}
+
 test "cpuinfo words fold the long s to an s as a Python regular expression does" {
     try std.testing.expectEqual(@as(?usize, 11), foldedWord("proce\u{17f}\u{17f}or: 1", "processor"));
     try std.testing.expectEqual(@as(?usize, 9), foldedWord("PROCESSOR: 1", "processor"));
@@ -3410,6 +3830,39 @@ test "missing cpuset controller is not a cpuset" {
     try std.testing.expect(cgroupCpusFrom(a, proc_file, cg) == null);
 }
 
+fn rewriteUnder(arena: Allocator, path: []const u8, data: []const u8) !void {
+    var zb: [sys.path_max:0]u8 = undefined;
+    _ = linux.unlinkat(fsx.cwd, (try sys.z(&zb, path)).ptr, 0);
+    try writeUnder(arena, path, data);
+}
+
+test "cgroupCpusFrom refuses a cgroup path that climbs out of its root" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const base = try cgroupFixture(a, "climb");
+    defer fsx.deleteTree(a, fsx.cwd, base) catch {};
+    const proc_dir = try std.fmt.allocPrint(a, "{s}/proc/self", .{base});
+    const cg = try std.fmt.allocPrint(a, "{s}/sys/fs/cgroup", .{base});
+    const outside = try std.fmt.allocPrint(a, "{s}/sys/fs/outside", .{base});
+    const proc_file = try std.fmt.allocPrint(a, "{s}/cgroup", .{proc_dir});
+    const mount_file = try std.fmt.allocPrint(a, "{s}/mountinfo", .{proc_dir});
+    try writeUnder(a, proc_file, "0::/../outside\n");
+    try writeUnder(a, try std.fmt.allocPrint(a, "{s}/cpuset.cpus.effective", .{outside}), "9\n");
+    try writeUnder(a, try std.fmt.allocPrint(a, "{s}/cpuset.cpus.effective", .{cg}), "0-3\n");
+    try std.testing.expect(cgroupCpusFrom(a, proc_file, cg) == null);
+    const mi = try std.fmt.allocPrint(a, "40 20 0:40 / {s} rw - cgroup2 cgroup2 rw\n", .{cg});
+    try writeUnder(a, mount_file, mi);
+    try std.testing.expect(cgroupCpusFrom(a, proc_file, cg) == null);
+    try rewriteUnder(a, proc_file, "0::/job/../task\n");
+    try writeUnder(a, try std.fmt.allocPrint(a, "{s}/task/cpuset.cpus.effective", .{cg}), "5\n");
+    try expectCpus(cgroupCpusFrom(a, proc_file, cg), &.{5});
+    try std.testing.expectEqualStrings(try std.fmt.allocPrint(a, "{s}/task", .{cg}), confinedDir(a, cg, "/job/./../task").?);
+    try std.testing.expect(confinedDir(a, cg, "/job/../../outside") == null);
+    try std.testing.expect(confinedDir(a, cg, "/job\x00") == null);
+    try std.testing.expect(walkCpuset(a, try std.fmt.allocPrint(a, "{s}/../outside", .{cg}), cg) == null);
+}
+
 test "dotdot mount root keeps the cgroup root" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
@@ -3425,6 +3878,10 @@ test "dotdot mount root keeps the cgroup root" {
     try writeUnder(a, try std.fmt.allocPrint(a, "{s}/mountinfo", .{proc_dir}), mi);
     try writeUnder(a, try std.fmt.allocPrint(a, "{s}/job/cpuset.cpus.effective", .{outside}), "9\n");
     try writeUnder(a, try std.fmt.allocPrint(a, "{s}/cpuset.cpus.effective", .{cg}), "0-3\n");
+    try std.testing.expect(cgroupCpusFrom(a, proc_file, cg) == null);
+    try rewriteUnder(a, proc_file, "0::/job/..\n");
+    const inside = try std.fmt.allocPrint(a, "40 20 0:40 /job/.. {s} rw - cgroup2 cgroup2 rw\n", .{outside});
+    try rewriteUnder(a, try std.fmt.allocPrint(a, "{s}/mountinfo", .{proc_dir}), inside);
     try expectCpus(cgroupCpusFrom(a, proc_file, cg), &.{ 0, 1, 2, 3 });
 }
 

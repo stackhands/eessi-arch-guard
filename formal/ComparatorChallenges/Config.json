@@ -1,0 +1,16 @@
+{
+  "challenge_module": "ComparatorChallenges.Config",
+  "solution_module": "FuzzInputs",
+  "theorem_names": [
+    "timeout_in_range",
+    "args_last_value_wins",
+    "config_stops_at_section"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ],
+  "enable_nanoda": false
+}

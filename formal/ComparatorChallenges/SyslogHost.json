@@ -1,0 +1,14 @@
+{
+  "challenge_module": "ComparatorChallenges.SyslogHost",
+  "solution_module": "SyslogHost",
+  "theorem_names": [
+    "reversible_host"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ],
+  "enable_nanoda": false
+}

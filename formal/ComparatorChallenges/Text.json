@@ -1,0 +1,18 @@
+{
+  "challenge_module": "ComparatorChallenges.Text",
+  "solution_module": "FuzzInputs",
+  "theorem_names": [
+    "compact_idempotent",
+    "commas_then_compact",
+    "env_first_wins",
+    "lines_have_no_end",
+    "lower_idempotent"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ],
+  "enable_nanoda": false
+}

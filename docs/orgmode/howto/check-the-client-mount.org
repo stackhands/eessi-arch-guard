@@ -7,7 +7,8 @@
 See whether this node has the EESSI repository on a CVMFS mount, and whether the site's module directory comes before EESSI's on =MODULEPATH=.
 A directory that merely exists on the root disk is not the client mount.
 The site path in front is what =eval "$(eb-local env)"= arranges, so a module of the same name resolves to the site copy.
-This check changes nothing. It reads the mount table and =MODULEPATH= and prints the answer.
+This check changes nothing.
+It reads the mount table and =MODULEPATH= and prints the answer.
 
 ** Before you start
 
@@ -28,11 +29,15 @@ This check changes nothing. It reads the mount table and =MODULEPATH= and prints
 
    =share/sitepath.py= takes the same options and runs this command, for a site whose scripts call it by that name.
    =--repo= defaults to =EESSI_CVMFS_REPO=, or =/cvmfs/software.eessi.io=.
-   The mount table is =/proc/self/mountinfo= (overridden by =--mountinfo=). =MODULEPATH= comes from the environment (overridden by =--modulepath=).
+   The mount table is =/proc/self/mountinfo= (overridden by =--mountinfo=).
+   =MODULEPATH= comes from the environment (overridden by =--modulepath=).
    With no =--site= or =--eessi=, the command reads =EESSI_SITE_SOFTWARE_PATH= and =EESSI_SOFTWARE_PATH= and appends =/modules/all= when a value does not already end with that suffix.
    In the shell, an unset =EESSI_SITE_SOFTWARE_PATH= in ="$EESSI_SITE_SOFTWARE_PATH/modules/all"= still expands to =/modules/all=, and the check runs against that placeholder unless the variables are set.
    Optional =--require-input= exits 2 instead of treating =/modules/all= alone as a real path.
-   When both checks pass, the exit status is 0 and the lines start with =ok=:
+   When both checks pass, the exit status is 0 and the lines start with =ok=.
+   =--json= prints one line instead of these lines.
+   The exit status stays the same.
+   [[file:../reference/json-output.org][Machine-readable command output]] describes that line.
 
    #+begin_example
    ok   /cvmfs/software.eessi.io is on a cvmfs mount (fuse, source cvmfs2)
@@ -41,7 +46,8 @@ This check changes nothing. It reads the mount table and =MODULEPATH= and prints
 
 2. Exit status =1= means a mount or =MODULEPATH= check failed.
    Status =2= means neither =--site= and =--eessi= nor the two install variables were given, the mount table could not be read, or =--require-input= saw a placeholder =/modules/all= path from unset shell variables.
-   =site modules PATH are behind EESSI= means the site directory is on =MODULEPATH= after the EESSI one, so =module load= of a name that exists in both takes EESSI's. Load the site tree again so it is prepended.
+   =site modules PATH are behind EESSI= means the site directory is on =MODULEPATH= after the EESSI one, so =module load= of a name that exists in both takes EESSI's.
+   Load the site tree again so it is prepended.
 
 ** If it fails
 

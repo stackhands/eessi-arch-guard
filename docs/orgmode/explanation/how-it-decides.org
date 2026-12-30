@@ -94,6 +94,9 @@ With =--strict=, a failed decision exits 78 instead.
 
 - The guard follows =eessi_archdetect.sh=: a wrong answer from the script is a wrong target for the guard too.
 - Of the flags a target's =-march= uses beyond the ones the detection checks, only =waitpkg= is checked.
+- The cpuinfo read keeps at most 16 MiB.
+  A flags line that ends at or before that limit is kept.
+  A line cut by that limit is left out.
 - A module with no build for the node's target stops the reload, and the task runs with the environment it was submitted with.
 - Programs built with =-march=native= on a login node, and virtual environments with compiled wheels, are outside the module tree, and the guard does not change them.
 - To turn the guard off, =EESSI_ARCH_GUARD=0= has to be in the environment the job is submitted with.

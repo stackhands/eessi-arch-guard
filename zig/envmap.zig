@@ -127,6 +127,7 @@ pub fn render(gpa: Allocator, changes: Changes, message: ?[]const u8, shell: boo
     for (keys) |key| {
         if (!text.envName(key)) return error.UnsafeName;
         const value = changes.get(key).? orelse {
+            if (!shell and !text.prologUnsetFits(key)) return error.LineTooLong;
             try out.appendSlice(gpa, "unset ");
             try out.appendSlice(gpa, key);
             try out.append(gpa, '\n');
@@ -143,8 +144,7 @@ pub fn render(gpa: Allocator, changes: Changes, message: ?[]const u8, shell: boo
             try out.append(gpa, '\n');
         } else {
             if (!text.valueEmitOk(value, false)) return error.UnsafeValue;
-            const len = "export ".len + key.len + 1 + value.len + 1;
-            if (len > text.prolog_line_max) return error.LineTooLong;
+            if (!text.prologExportFits(key, value)) return error.LineTooLong;
             try out.appendSlice(gpa, "export ");
             try out.appendSlice(gpa, key);
             try out.append(gpa, '=');

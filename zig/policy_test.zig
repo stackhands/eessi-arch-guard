@@ -160,6 +160,48 @@ test "an export line past the Slurm 17.11 read is refused, in prolog mode only" 
     try std.testing.expect(std.mem.find(u8, shell, "PATH") != null);
 }
 
+test "a prolog line of the Slurm read is kept and one byte past it is refused" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+
+    const export_exact_n = text.prolog_line_max - ("export ".len + "V".len + 1 + 1);
+    const exact = try a.alloc(u8, export_exact_n);
+    @memset(exact, 'x');
+    var at: envmap.Changes = .empty;
+    try at.put(a, "V", exact);
+    const kept = try envmap.render(a, at, null, false, false);
+    try std.testing.expectEqual(text.prolog_line_max, kept.len);
+    try std.testing.expect(std.mem.startsWith(u8, kept, "export V="));
+    try std.testing.expect(kept[kept.len - 1] == '\n');
+
+    const over = try a.alloc(u8, export_exact_n + 1);
+    @memset(over, 'y');
+    var past: envmap.Changes = .empty;
+    try past.put(a, "V", over);
+    try std.testing.expectError(error.LineTooLong, envmap.render(a, past, null, false, false));
+    const shell = try envmap.render(a, past, null, true, false);
+    try std.testing.expect(std.mem.find(u8, shell, over) != null);
+
+    const unset_name = try a.alloc(u8, text.prolog_line_max - ("unset ".len + 1));
+    unset_name[0] = 'U';
+    @memset(unset_name[1..], 'A');
+    var unset_at: envmap.Changes = .empty;
+    try unset_at.put(a, unset_name, null);
+    const unset_kept = try envmap.render(a, unset_at, null, false, false);
+    try std.testing.expectEqual(text.prolog_line_max, unset_kept.len);
+    try std.testing.expect(std.mem.startsWith(u8, unset_kept, "unset U"));
+
+    const unset_over = try a.alloc(u8, unset_name.len + 1);
+    unset_over[0] = 'U';
+    @memset(unset_over[1..], 'B');
+    var unset_past: envmap.Changes = .empty;
+    try unset_past.put(a, unset_over, null);
+    try std.testing.expectError(error.LineTooLong, envmap.render(a, unset_past, null, false, false));
+    const unset_shell = try envmap.render(a, unset_past, null, true, false);
+    try std.testing.expect(std.mem.find(u8, unset_shell, unset_over) != null);
+}
+
 test "a message is cut at a character boundary to fit its line" {
     try std.testing.expectEqual(@as(usize, 4094), text.prolog_line_max);
     var buf: [256]u8 = undefined;

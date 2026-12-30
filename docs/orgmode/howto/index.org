@@ -24,4 +24,5 @@ The title names the task.
    track-module-usage
    read-a-failure
    log-decisions-to-syslog
+   fuzz-the-guard-inputs
 #+end_export

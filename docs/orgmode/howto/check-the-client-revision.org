@@ -5,8 +5,10 @@
 * Check the client revision
 
 See which CVMFS catalog revision this node has, and fail only when you name a revision it must have reached.
-Publishing a repository does not by itself update a client. The client keeps the revision it mounted until it refreshes.
-This reads text. It does not remount, and it does not change a repository.
+Publishing a repository does not by itself update a client.
+The client keeps the revision it mounted until it refreshes.
+This reads text.
+It does not remount, and it does not change a repository.
 
 ** Before you start
 
@@ -26,7 +28,11 @@ This reads text. It does not remount, and it does not change a repository.
    eessi-arch-guard --check-revision --repo /cvmfs/software.eessi.io --min 1200
    #+end_src
 
-   With no =--min=, the command prints =revision N= and exits 0. With =--min M=, it exits 0 when =N >= M= and exits 1 (=behind=) otherwise.
+   With no =--min=, the command prints =revision N= and exits 0.
+   With =--min M=, it exits 0 when =N >= M= and exits 1 (=behind=) otherwise.
+   =--json= prints one line instead of =revision N=.
+   The exit status stays the same.
+   [[file:../reference/json-output.org][Machine-readable command output]] describes that line.
 
 2. Or read a saved =cvmfs_config stat= file (useful offline or on systems without live CernVM-FS mounted):
 
@@ -36,7 +42,8 @@ This reads text. It does not remount, and it does not change a repository.
    #+end_src
 
    Without =--repo= or =--stat= it prints an error and exits 2.
-   Refresh the client, then check again. The command does not refresh it.
+   Refresh the client, then check again.
+   The command does not refresh it.
 
 ** If it fails
 

@@ -10,17 +10,19 @@ This page describes the static binary. The Python package runs the same binary w
 ** Synopsis
 
 #+begin_example
-eessi-arch-guard [--shell] [--strict] [--dry-run] [--json] [--chain PATH] [--timeout SEC] [--syslog TARGET] [--restore] [-h|--help] [--version]
+eessi-arch-guard [--shell] [--strict] [--dry-run] [--explain] [--json] [--chain PATH] [--timeout SEC] [--syslog TARGET] [--restore] [-h|--help] [--version]
 eessi-arch-guard --check-submit --partition NAME [--constraint NAME] [--eb-stack PATH] [--json]
 eessi-arch-guard --check-submit --target TARGET [--eb-stack PATH] [--json]
-eessi-arch-guard --check-mount [--repo PATH] [--site PATH] [--eessi PATH] [--modulepath PATH] [--mountinfo FILE] [--require-input]
-eessi-arch-guard --check-revision --stat FILE [--min N]
+eessi-arch-guard --check-mount [--repo PATH] [--site PATH] [--eessi PATH] [--modulepath PATH] [--mountinfo FILE] [--require-input] [--json]
+eessi-arch-guard --check-revision --stat FILE [--min N] [--json]
+eessi-arch-guard --compare-config FILE [--json]
+eessi-arch-guard --check-config [FILE] [--json]
 #+end_example
 
 =eessi-arch-guard --help= prints:
 
 #+begin_example
-usage: eessi-arch-guard [--shell] [--strict] [--dry-run] [--json]
+usage: eessi-arch-guard [--shell] [--strict] [--dry-run] [--explain] [--json]
                         [--chain PATH] [--timeout SEC] [--syslog TARGET]
                         [--restore] [-h|--help] [--version]
        eessi-arch-guard --check-submit --partition NAME [--constraint NAME]
@@ -28,7 +30,10 @@ usage: eessi-arch-guard [--shell] [--strict] [--dry-run] [--json]
        eessi-arch-guard --check-submit --target TARGET [--eb-stack PATH] [--json]
        eessi-arch-guard --check-mount [--repo PATH] [--site PATH] [--eessi PATH]
                         [--modulepath PATH] [--mountinfo FILE] [--require-input]
-       eessi-arch-guard --check-revision --stat FILE [--min N]
+                        [--json]
+       eessi-arch-guard --check-revision --stat FILE [--min N] [--json]
+       eessi-arch-guard --compare-config FILE [--json]
+       eessi-arch-guard --check-config [FILE] [--json]
 
 Slurm TaskProlog: when the loaded EESSI CPU or accelerator target is not this
 node's, print export/unset lines for the reloaded module environment.
@@ -41,9 +46,15 @@ with no site config.
 --shell prints bash for: eval "$(eessi-arch-guard --shell)"
 --strict returns 78 on a failed decision or an unexpected exception.
 --dry-run evaluates config, chain, probes, and decision without writing state.
+--explain prints the recorded EESSI target, the target detected on this node,
+and whether the guard reloads the module stack or keeps it, and writes no
+cache and no state.
 --json prints one line of JSON with schema_version 1. On a decision run it
 replaces prolog or shell lines; with --dry-run it also carries the diagnostic
-keys; with --check-submit it replaces the text summary.
+keys; with --explain it prints the explanation; with --check-submit it
+replaces the text summary; with --check-mount and --check-revision it
+replaces the text report; with --compare-config it
+replaces the difference list; with --check-config it replaces the findings.
 --chain PATH runs an existing task prolog first. Slurm does not pass arguments,
 so a site sets this in a wrapper or in a root-owned eessi-arch-guard.conf.
 --timeout SEC bounds the decision. The default is 60 seconds.
@@ -52,9 +63,18 @@ so a site sets this in a wrapper or in a root-owned eessi-arch-guard.conf.
 module directory precedes the EESSI one on MODULEPATH; exit 0 when both hold.
 --check-revision reads `cvmfs_config stat` output from --stat FILE, prints the
 client revision, and exits 1 when it is older than --min N.
+--compare-config FILE evaluates the decision under the configuration in use
+and under FILE, and prints each decision field whose value differs.
+The comparison writes no cache and no state.
+Exit 0 when the decisions agree, 1 when a field differs, and 2 on a usage
+or read error.
+--check-config [FILE] reports each line of FILE that the guard or the site
+package ignores or refuses, with its line number and reason.
+Without FILE it reads the configuration file the guard would look for.
+The check runs no chain, writes no cache and sends no syslog event.
+Exit 0 when no line is reported, 1 when one is, and 2 on a read error.
 --restore reads a JSON restore request on stdin and writes the JSON result.
 -h, --help print this text. --version prints the version.
-
 #+end_example
 
 ** Arguments
@@ -73,18 +93,23 @@ Slurm starts a =TaskProlog= with no arguments at all.
 | =--eb-stack PATH=                | Replace the =eb_stack= configuration value and the =eb-stack= command name for =--check-submit=. |
 | =--check-mount=                  | Say whether the EESSI repository (=--repo=, =EESSI_CVMFS_REPO= or =/cvmfs/software.eessi.io=) is on a cvmfs mount of =--mountinfo= (default =/proc/self/mountinfo=) and whether =--site= precedes =--eessi= on =--modulepath= (default =MODULEPATH=). =--site= and =--eessi= default to =EESSI_SITE_SOFTWARE_PATH= and =EESSI_SOFTWARE_PATH= with =/modules/all= appended. =--require-input= refuses a path that is =/modules/all= alone. Exit 0 when both hold, 1 when one fails, 2 on a usage or read error; see [[file:../howto/check-the-client-mount.org][Check the client mount and the site module path]]. |
 | =--check-revision=               | Read the output of =cvmfs_config stat= from =--stat FILE=, print =revision N=, and with =--min N= exit 1 when N is older; exit 2 when the file cannot be read or holds no revision. See [[file:../howto/check-the-client-revision.org][Check the client revision]]. |
+| =--compare-config FILE=          | Evaluate the guard decision under the configuration in use and under =FILE=, and print each decision field whose value differs. The comparison writes no cache and no state. Exit 0 when the decisions agree, 1 when a field differs, and 2 on a usage or read error. With =--json= the comparison is one JSON line with =schema_version= 1. The named file is read as given. The root-ownership rule stays on the configuration in use. A symbolic link is refused, and so is a path that is not a regular file. =--timeout= replaces =timeout= in both configurations. The comparison leaves =--chain= and syslog aside. An environment rule changes the compared fields only when the decision is =noop= or =reloaded=. An environment variable is compared by its stored change, so a rule that sets it to =unset= differs from a rule that removes it. A call of its own that has not returned 5 seconds after the time limit writes nothing and exits 2. A =SIGTERM= during the comparison writes nothing and exits 2. |
+| =--check-config [FILE]=          | Report each line of =FILE= that the guard or the site package ignores or refuses, with its line number and reason. Without =FILE=, read =/etc/eessi-arch-guard.conf= or the =eessi-arch-guard.conf= beside the program. The file may be owned by any user. The check reads a regular file and refuses a symbolic link. The check runs no chain, writes no cache and sends no syslog event. Exit 0 when no line is reported, 1 when a line is reported, and 2 on a read error, a time limit or a =SIGTERM=. [[file:configuration.org][The configuration file]] lists the reasons. |
 | =--shell=                        | Print bash instead of prolog lines: =export NAME=VALUE= with the value quoted for bash, and =unset NAME=, for =eval "$(eessi-arch-guard --shell)"=. Messages go to stderr. No chained prolog runs.                                                                                                                                                                                                                             |
 | =--strict=                       | Exit 78 when the decision fails or an unexpected exception interrupts it. The restore and the cache use a private workspace, which must exist (see [[file:environment.org][Environment variables]]), and the restore helper gets =--strict= too.                                                                                                                                                                                                         |
 | =--dry-run=                      | Read-only diagnostic mode: load the configuration file, validate =chain= without executing it, resolve timeout and syslog without emitting events, inspect any existing cache entry without locking or writing, probe CPU and accelerator targets, and validate reload preconditions without calling =--restore=. Print =key: value= lines (or JSON with =--json=) and make no environment changes. A decision of =reloaded= means the preconditions hold, not that every loaded module exists for the target of this node: that is known after =--restore= has run, and =--check-submit= answers it without a reload. Exit 78 when =--strict= is set and the decision is =failed=; otherwise exit 0. |
+| =--explain=                      | Print the recorded EESSI target, the target detected on this node, and whether the guard reloads the module stack (=reload=) or keeps it (=keep=). The explanation is read-only: it writes no cache and no state, it does not run =--chain=, and it does not send syslog. With =--json= the same facts are one line, =kind= =explain= and =schema_version= 1. Exit 78 when =--strict= is set and the decision is =failed=; otherwise exit 0. Given with =--shell=, =--dry-run= or =--check-submit=, the explanation is what is printed and those modes do not run. |
 | =--chain PATH=, =--chain=PATH=   | Run =PATH= first, in prolog mode only, as described under Exit status. =PATH= must be absolute, free of newline, carriage return and NUL, a regular file and executable; otherwise =eessi-arch-guard: --chain is not an absolute executable= goes to stderr and nothing is chained. A value given here, even an empty or a refused one, replaces the =chain= of the configuration file.                                        |
-| =--timeout SEC=, =--timeout=SEC= | The time limit in seconds for the chained prolog and the decision together, replacing the =timeout= of the configuration file; the default is 60. A run still blocked in a call of its own 5 seconds after the limit ends with a skip line and status 0. =SEC= is read as a floating-point number, and must be greater than 0 and at most 2147483.647, the longest wait for a command that Python's =subprocess= can make; otherwise =eessi-arch-guard: --timeout is not a positive number of seconds at most 2147483.647= goes to stderr and the earlier value stays. |
+| =--timeout SEC=, =--timeout=SEC= | The time limit in seconds for the chained prolog and the decision together, replacing the =timeout= of the configuration file; the default is 60. A run still blocked in a call of its own 5 seconds after the limit ends with a skip line and status 0. =--compare-config= and =--check-config= write nothing and exit 2. =SEC= is read as a floating-point number, and must be greater than 0 and at most 2147483.647, the longest wait for a command that Python's =subprocess= can make; otherwise =eessi-arch-guard: --timeout is not a positive number of seconds at most 2147483.647= goes to stderr and the earlier value stays. |
 | =--syslog TARGET=, =--syslog=TARGET= | Send structured decision events to =TARGET= (=journald=, =syslog=, =unix:///path=, =journal+unix:///path=, =udp://host:port=, or =tcp://host:port=), replacing =syslog= in the configuration file, which in turn comes before =EESSI_ARCH_GUARD_SYSLOG=. An empty value disables logging. An invalid value writes a warning to stderr and disables logging. |
-| =--json=                         | Print one line of JSON with =schema_version= 1. On a normal decision run, that line replaces prolog or shell lines. With =--dry-run=, it carries the same decision fields plus the diagnostic keys. With =--check-submit=, it replaces the text summary. [[file:json-output.org][Machine-readable command output]] lists the schema and how exit codes appear in the document. |
+| =--json=                         | Print one line of JSON with =schema_version= 1. On a normal decision run, that line replaces prolog or shell lines. With =--dry-run=, it carries the same decision fields plus the diagnostic keys. With =--explain=, it prints the explanation. With =--check-submit=, it replaces the text summary. For =--check-mount= and =--check-revision=, the text report becomes that line. With =--compare-config=, it replaces the difference list. With =--check-config=, it replaces the list of findings. [[file:json-output.org][Machine-readable command output]] lists the schema and how exit codes appear in the document. |
 | =--restore=                      | Run as the restore helper: read one JSON request on stdin and write one JSON reply on stdout. The guard starts itself this way; a site or a user has no use for it.                                                                                                                                                                                                                                                            |
 | =-h=, =--help=                   | Print the usage text above on stdout and exit 0.                                                                                                                                                                                                                                                                                                                                                                               |
 | =--version=                      | Print the version on stdout and exit 0.                                                                                                                                                                                                                                                                                                                                                                                        |
 
-- The mode that runs is the first of =--help=, =--version=, =--restore=, =--check-mount=, =--check-revision= and =--check-submit= that is given, in that order; it replaces the decision and the others are ignored.
+- The mode that runs is the first of =--help=, =--version=, =--restore=, =--check-mount=, =--check-revision=, =--explain=, =--check-submit=, =--compare-config= and =--check-config= that is given, in that order; it replaces the decision and the others are ignored.
+- =--explain= also replaces =--shell= and =--dry-run=: stdout is the explanation, and those modes do not run.
+- When the decision returns before it records a target, the recorded CPU target is =EESSI_SOFTWARE_SUBDIR= and the recorded accelerator target is =EESSI_ACCEL_SUBDIR=.
 - =--check-submit= replaces the prolog decision, chaining, reload, cache and syslog paths.
 - The value of =--chain= and =--timeout= is the next argument, and empty when there is none.
   An argument that starts with =-= is not taken as the value but read as an option of its own, so =--chain --strict= is a strict run with an empty =--chain=, which is refused.
@@ -108,15 +133,23 @@ The decision reads the task's environment: the variables the =EESSI= module sets
 |      0 | =--check-mount= found the repository on a cvmfs mount and the site module path before the EESSI one; =--check-revision= read a revision that is not older than =--min=, or no =--min= was given. |
 |      1 | =--check-mount= found the repository not on a cvmfs mount or the site module path not before the EESSI one; =--check-revision= read a revision older than =--min=. |
 |      2 | =--check-mount= received invalid input or could not read the mount table; =--check-revision= could not read =--stat FILE=, found no revision in it, or received an invalid =--min=. |
+|      0 | =--compare-config= found the same value for every decision field. |
+|      1 | =--compare-config= found a decision field whose value differs. |
+|      2 | =--compare-config= was given no file, could not read =FILE=, =FILE= is a symlink or not a regular file, a call of its own has not returned 5 seconds after the time limit, or a =SIGTERM= stopped it. |
+|      0 | =--check-config= reported no line. |
+|      1 | =--check-config= reported at least one line. |
+|      2 | =--check-config= found no configuration file, could not read it, the path is a symlink or not a regular file, a call of its own has not returned 5 seconds after the time limit, or a =SIGTERM= stopped it. |
 |      N | The chained prolog exited with the status N other than 0, or a signal ended it, which counts as 1. Its stdout is written, and the guard does not decide. Slurm then kills the task, as it would without the guard. |
 
 A chained prolog that is still running at the time limit is not one of these cases: the guard stops it, prints the skip line =eessi-arch-guard: skipped, TimeoutExpired: the chained prolog exceeded the time limit=, and exits 0, or 78 with =--strict=.
 
-With =--json=, the decision document's =exit= and =exit_semantic= fields repeat
-the status the process returns for a finished decision; [[file:json-output.org][Machine-readable command output]] lists every case. A chained prolog failure
-prints no JSON on stdout.
-With =--check-submit --json=, stdout is one check document instead of the text
-summary, and its =exit= and =exit_semantic= fields repeat the check status.
+With =--json=, the decision document's =exit= and =exit_semantic= fields repeat the status the process returns for a finished decision; [[file:json-output.org][Machine-readable command output]] lists every case.
+A chained prolog failure prints no JSON on stdout.
+With =--check-submit --json=, stdout is one check document instead of the text summary, and its =exit= and =exit_semantic= fields repeat the check status.
+With =--check-mount --json= or =--check-revision --json=, the mount or revision check prints one JSON line in place of its text report.
+With =--compare-config --json=, the comparison prints one JSON line in place of the difference list.
+That line carries the exit status in =exit= and =exit_semantic=.
+=--check-config --json= prints the findings as one JSON line whose =exit= and =exit_semantic= repeat the status.
 
 ** Files
 
@@ -124,7 +157,7 @@ summary, and its =exit= and =exit_semantic= fields repeat the check status.
 |---------------------------------------------------------------------+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | =/etc/eessi-arch-guard.conf=                                        | The configuration file; [[file:configuration.org][The configuration file]] describes it.                                                                                                                                                                                                                                                                                                       |
 | =eessi-arch-guard.conf= beside the program                          | The configuration file when =/etc/eessi-arch-guard.conf= does not exist.                                                                                                                                                                                                                                                                                           |
-| =EESSI_INIT_PREFIX/eessi_archdetect.sh=                             | Run with =bash --noprofile --norc=, as =eessi_archdetect.sh -a cpupath= and, unless =EESSI_ACCELERATOR_TARGET_OVERRIDE= is set, as =eessi_archdetect.sh accelpath=.                                                                                                                                                                                                |
+| =EESSI_INIT_PREFIX/eessi_archdetect.sh=                             | Executed directly when it is executable, and handed to =bash --noprofile --norc --= when it is not, as =eessi_archdetect.sh -a cpupath= and, unless =EESSI_ACCELERATOR_TARGET_OVERRIDE= is set, as =eessi_archdetect.sh accelpath=.                                                                                                                                                                                                |
 | =EESSI_PROC_CPUINFO=, or =/proc/cpuinfo=                            | Read for the processors and their flags. When the task may run on fewer processors than the file lists, =eessi_archdetect.sh= reads a copy limited to them instead, =eessi-arch-guard-cpu-XXXXXXXX= in the temporary directory, which is removed after the run.                                                                                                    |
 | =/proc/self/cgroup= and =/proc/self/mountinfo=                      | The cgroup cpuset. On cgroup v1 the directory is the cpuset mount from mountinfo, and the walk stops at that mount. A controllers list that omits cpuset contributes no processors. When mountinfo cannot be read, or the mount root contains .., the paths under =/sys/fs/cgroup= remain.                                                                         |
 | =.eessi-arch-guard.UID.NODE.JOB.STEP.MODE.DIGEST=                   | The decision of a job step, kept so that the other tasks of the step on the node read it instead of deciding again; mode 0600. It is in the first of these that applies: =TMPDIR= when it is private, a directory of the job's user with no permission bit for group or others; =XDG_RUNTIME_DIR= when it is private; =TMPDIR= when it is a directory whose path starts with =/= and has no =..= part; =/tmp=. With =--strict= it is in the private workspace. =MODE= is =prolog= or =shell=. Without =SLURM_JOB_ID= there is none. |
@@ -150,6 +183,17 @@ With =--shell=, stdout holds only the =export= and =unset= lines, and the messag
 With =--dry-run=, stdout holds =key: value= diagnostic lines (or one JSON object with =--json=), no Slurm directive is emitted, =--chain= is validated without running, no syslog event is sent, and no cache or lock file is written.
 With =--check-submit=, stdout holds one availability line when every loaded application module is present, and nothing when one is absent or the check is invalid.
 With =--check-submit --json=, that line is one JSON object instead, and the absence and error lines stay on stderr.
+With =--check-mount --json= or =--check-revision --json=, the guard prints one JSON object for the mount or revision.
+With =--compare-config=, stdout holds one =field: in_use -> file= line for each decision field whose value differs, and nothing when the decisions agree.
+An absent value is written as =none=.
+An environment variable the decision removes is the word =unset=.
+The comparison reads the stored change, so a rule that sets a variable to =unset= differs from a rule that removes it.
+With =--compare-config --json=, that report is one JSON object.
+The comparison writes no cache and no state.
+A usage or read error stays on stderr.
+=--check-config= prints one =line N: reason= line on stdout for each reported line.
+It prints nothing when no line is reported.
+With =--json=, that report is one JSON object.
 [[file:failures.org][Messages and markers]] lists the messages.
 
 *** Standard error
