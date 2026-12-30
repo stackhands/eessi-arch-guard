@@ -1,6 +1,6 @@
 name = "eessi_arch_guard_formal"
 version = "0.1.0"
-defaultTargets = ["FuzzInputs", "SyslogHost", "EnvRuleLine", "Explain", "GuardLaunch", "CheckConfig", "ShellBook", "CpuFlagsTail", "BashNumber", "CompareConfig", "SiteCheck", "FuzzSeeds", "ComparatorChallenges"]
+defaultTargets = ["FuzzInputs", "SyslogHost", "EnvRuleLine", "Explain", "GuardLaunch", "CheckConfig", "ShellBook", "CpuFlagsTail", "BashNumber", "CompareConfig", "SiteCheck", "FuzzSeeds", "StatxWait", "ComparatorChallenges"]
 
 [[lean_lib]]
 name = "FuzzInputs"
@@ -37,6 +37,9 @@ name = "SiteCheck"
 
 [[lean_lib]]
 name = "FuzzSeeds"
+
+[[lean_lib]]
+name = "StatxWait"
 
 [[lean_lib]]
 name = "ComparatorChallenges"

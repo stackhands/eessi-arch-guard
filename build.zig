@@ -273,7 +273,6 @@ pub fn build(b: *std.Build) void {
     addScoutTlc(b, formal, tla_jar, "formal/CompareConfig.tla", "formal/CompareConfig-broken-terminated.cfg", ".zig-cache/tlc-compare-config-terminated", 12, "Invariant TerminatedIsUsage is violated");
     addScoutTlc(b, formal, tla_jar, "formal/CompareConfig.tla", "formal/CompareConfig-broken-env.cfg", ".zig-cache/tlc-compare-config-env", 12, "Invariant StoredEnvCompared is violated");
 
-    addScoutLean(b, formal, &lean_pin.step, "StatxWait.lean", false);
     addScoutLean(b, formal, &lean_pin.step, "broken/RecvBlocks.lean", true);
     addScoutLean(b, formal, &lean_pin.step, "broken/HungDrops.lean", true);
     addScoutLean(b, formal, &lean_pin.step, "broken/ReadyReceives.lean", true);
@@ -372,6 +371,9 @@ pub fn build(b: *std.Build) void {
         "FuzzSeeds.lean",
         "ComparatorChallenges/FuzzSeedsModel.lean",
         "ComparatorChallenges/FuzzSeeds.lean",
+        "StatxWait.lean",
+        "ComparatorChallenges/StatxWaitModel.lean",
+        "ComparatorChallenges/StatxWait.lean",
     }) |file| {
         addLakeLean(b, formal, &lean_pin.step, file);
     }

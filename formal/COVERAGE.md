@@ -554,3 +554,12 @@ Each of its six properties has a broken config that violates that property.
 `CompareConfig` and `SiteCheck` now import their definitions from `formal/ComparatorChallenges/`.
 The challenges of the same names in that directory state their 22 theorems.
 `zig build formal` checks those files with `lake lean`.
+
+`StatxWait` now imports its definitions from `formal/ComparatorChallenges/StatxWaitModel.lean`.
+`formal/ComparatorChallenges/StatxWait.lean` states the 12 theorems of `formal/StatxWait.lean` as a challenge and carries their proofs.
+`zig build formal` checks those files with `lake lean`.
+The challenges `BashNumber`, `CpuFlagsTail` and `ShellBook` in `formal/ComparatorChallenges/` now carry the proofs of their 24 theorems in place of `sorry`.
+Every theorem in the Lean 4 files directly under `formal/` has a challenge, and every challenge carries its proofs.
+`formal/StatxWait.tla` and its configs stay unchanged.
+`formal/StatxWait.cfg` generates 614 states and finds 324 distinct states.
+The depth of that search is 12.

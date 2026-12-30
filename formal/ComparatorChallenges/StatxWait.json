@@ -1,0 +1,25 @@
+{
+  "challenge_module": "ComparatorChallenges.StatxWait",
+  "solution_module": "StatxWait",
+  "theorem_names": [
+    "recv_blocks_when_idle",
+    "hung_listener_drops",
+    "ready_receives",
+    "wait_stays_in_bound",
+    "handoff_ends_without_fd",
+    "reap_ends_after_kill",
+    "watched_stat_signals",
+    "compare_match_exits_two",
+    "plain_other_dies_by_term",
+    "compare_other_stays_quiet",
+    "watched_closes_listener",
+    "missing_listener_is_already_killed"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ],
+  "enable_nanoda": false
+}
