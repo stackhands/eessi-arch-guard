@@ -299,6 +299,7 @@ The binary keeps everything above except the following, and it adds `--check-mou
 | restore helper | `python3 -I -X utf8 eessi_arch_guard.py --restore` | the same binary with `--restore`; the request and reply keep their JSON shape |
 | `eessi_archdetect.sh` | always `bash --noprofile --norc --` the script | executed as itself when this user may execute it, and otherwise `bash --noprofile --norc --` the script |
 | Lmod inside the helper | `<lmod> bash`, then the shell code in `apply.sh` | `<lmod> python`, and Zig applies the environment changes |
+| `SHLVL` inside the helper | read by the `bash` on the module-env `PATH` | read as that `bash` reads it: Bash 5.3 and later skip any trailing white space, and earlier or unknown releases skip only a trailing space or tab |
 | the helper scratch directory | `fragment.sh` and `apply.sh` in a private directory | no scratch script is written |
 | an untouched absolute `PWD` that names the working directory, with `POSIXLY_CORRECT` or `POSIX_PEDANTIC` set at startup | Bash 5.2.21 enters POSIX mode and binds the canonical `PWD` in `apply.sh`, so `/x/link/` and `/x/link/./` become `/x/link` | the helper keeps the trailing slash and `/./` in the `PWD` it passes on |
 | the chained prolog's stdin | inherited | `/dev/null` |

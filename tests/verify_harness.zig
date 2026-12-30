@@ -38,7 +38,8 @@ fn expect(count: *u32, failures: *u32, name: []const u8, ok: bool, detail: []con
 fn bashBook(a: Allocator, io: std.Io, base: []const u8, count: *u32, failures: *u32) !void {
     const apply = try std.fmt.allocPrint(a, "{s}/apply.sh", .{base});
     try writeFile(io, apply, "source \"$1\" >/dev/null || exit 4\nexec env -0\n");
-    const rows = [_]struct { name: []const u8, incoming: ?[]const u8, fragment: []const u8, want: []const u8 }{
+    const newer = try bashSkipsAnySpace(a, io, base);
+    const rows = [_]struct { name: []const u8, incoming: ?[]const u8, fragment: []const u8, want: []const u8, want53: ?[]const u8 = null }{
         .{ .name = "bash keeps a shell level of 5", .incoming = "5", .fragment = "true\n", .want = "5" },
         .{ .name = "bash resets a shell level of 999", .incoming = "999", .fragment = "true\n", .want = "0" },
         .{ .name = "bash drops a fragment shell level of 7", .incoming = "5", .fragment = "SHLVL=7\n", .want = "6" },
@@ -46,10 +47,20 @@ fn bashBook(a: Allocator, io: std.Io, base: []const u8, count: *u32, failures: *
         .{ .name = "bash resets a fragment shell level of 1001", .incoming = "5", .fragment = "SHLVL=1001\n", .want = "1" },
         .{ .name = "bash resets a fragment shell level of 2147483648", .incoming = "5", .fragment = "SHLVL=2147483648\n", .want = "1" },
         .{ .name = "bash clears a fragment shell level of 2147483649", .incoming = "5", .fragment = "SHLVL=2147483649\n", .want = "0" },
-        .{ .name = "bash rejects a trailing newline in the shell level", .incoming = "5", .fragment = "SHLVL=$'5\\n'\n", .want = "0" },
+        .{ .name = "bash reads a trailing newline in the shell level as its release does", .incoming = "5", .fragment = "SHLVL=$'5\\n'\n", .want = "0", .want53 = "4" },
+        .{ .name = "bash reads a trailing carriage return in the shell level as its release does", .incoming = "5", .fragment = "SHLVL=$'5\\r'\n", .want = "0", .want53 = "4" },
+        .{ .name = "bash reads a trailing vertical tab in the shell level as its release does", .incoming = "5", .fragment = "SHLVL=$'5\\v'\n", .want = "0", .want53 = "4" },
+        .{ .name = "bash reads a trailing form feed in the shell level as its release does", .incoming = "5", .fragment = "SHLVL=$'5\\f'\n", .want = "0", .want53 = "4" },
+        .{ .name = "bash reads a trailing newline in the incoming shell level as its release does", .incoming = "5\n", .fragment = "true\n", .want = "0", .want53 = "5" },
+        .{ .name = "bash reads a trailing carriage return in the incoming shell level as its release does", .incoming = "5\r", .fragment = "true\n", .want = "0", .want53 = "5" },
+        .{ .name = "bash reads a trailing vertical tab in the incoming shell level as its release does", .incoming = "5\x0b", .fragment = "true\n", .want = "0", .want53 = "5" },
+        .{ .name = "bash reads a trailing form feed in the incoming shell level as its release does", .incoming = "5\x0c", .fragment = "true\n", .want = "0", .want53 = "5" },
+        .{ .name = "bash keeps a shell level with a trailing space and tab", .incoming = "5", .fragment = "SHLVL=$'5 \\t'\n", .want = "4" },
+        .{ .name = "bash rejects a word after a trailing newline in the shell level", .incoming = "5", .fragment = "SHLVL=$'5\\nx'\n", .want = "0" },
     };
-    for (rows) |row| {
-        const fragment = try std.fmt.allocPrint(a, "{s}/fragment-{s}.sh", .{ base, row.want });
+    for (rows, 0..) |row, index| {
+        const want = if (newer) (row.want53 orelse row.want) else row.want;
+        const fragment = try std.fmt.allocPrint(a, "{s}/fragment-{d}.sh", .{ base, index });
         try writeFile(io, fragment, row.fragment);
         var env: std.process.Environ.Map = .init(a);
         try env.put("PATH", "/usr/bin:/bin");
@@ -62,7 +73,7 @@ fn bashBook(a: Allocator, io: std.Io, base: []const u8, count: *u32, failures: *
             .stderr_limit = .limited(1 << 16),
         });
         const got = envValue(ran.stdout, "SHLVL") orelse "";
-        const ok = ran.term == .exited and ran.term.exited == 0 and std.mem.eql(u8, got, row.want);
+        const ok = ran.term == .exited and ran.term.exited == 0 and std.mem.eql(u8, got, want);
         const detail = try std.fmt.allocPrint(a, "got {s}", .{got});
         expect(count, failures, row.name, ok, detail);
     }
@@ -80,6 +91,26 @@ fn bashBook(a: Allocator, io: std.Io, base: []const u8, count: *u32, failures: *
     expect(count, failures, "bash keeps a PWD with /./", std.mem.eql(u8, dotted_got, dotted), dotted_got);
     const relative = try bashPwd(a, io, apply, empty, base, "relative");
     expect(count, failures, "bash replaces a relative PWD", std.mem.eql(u8, relative, base), relative);
+}
+
+/// Whether the `bash` this harness runs is 5.3 or later.
+/// Bash 5.3 `valid_number` skips any trailing space after the digits.
+/// Bash 5.2 `legal_number` skips only trailing space and tab.
+fn bashSkipsAnySpace(a: Allocator, io: std.Io, cwd: []const u8) !bool {
+    var env: std.process.Environ.Map = .init(a);
+    try env.put("PATH", "/usr/bin:/bin");
+    const ran = try std.process.run(a, io, .{
+        .argv = &.{ "bash", "--noprofile", "--norc", "-c", "echo \"${BASH_VERSINFO[0]} ${BASH_VERSINFO[1]}\"" },
+        .cwd = .{ .path = cwd },
+        .environ_map = &env,
+        .stdout_limit = .limited(1 << 10),
+        .stderr_limit = .limited(1 << 16),
+    });
+    if (ran.term != .exited or ran.term.exited != 0) return error.BashVersion;
+    var parts = std.mem.tokenizeAny(u8, ran.stdout, " \n");
+    const major = try std.fmt.parseInt(u32, parts.next() orelse return error.BashVersion, 10);
+    const minor = try std.fmt.parseInt(u32, parts.next() orelse return error.BashVersion, 10);
+    return major > 5 or (major == 5 and minor >= 3);
 }
 
 fn bashPwd(a: Allocator, io: std.Io, apply: []const u8, fragment: []const u8, cwd: []const u8, pwd: []const u8) ![]const u8 {

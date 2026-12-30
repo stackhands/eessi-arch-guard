@@ -1809,7 +1809,7 @@ fn applyLmod(c: *Ctx, module_env: Map, lmod: []const u8, args: []const []const u
             _ = next.orderedRemove(change.name);
         }
     }
-    const level = shlvlAfter(stripped.get("SHLVL"), touch);
+    const level = hostShlvlAfter(a, stripped, stripped.get("SHLVL"), touch);
     next.put(a, "SHLVL", formatLevel(a, level)) catch main_mod.oom();
     // zig_common.lmod.parsePython skips os.chdir.
     // A PWD assignment in the fragment is the directory change this helper applies.
@@ -1835,17 +1835,93 @@ fn applyLmod(c: *Ctx, module_env: Map, lmod: []const u8, args: []const []const u
 /// from Lmod's python output.
 const ShlvlTouch = union(enum) { keep, clear, set: []const u8 };
 
-/// SHLVL after `bash --noprofile --norc -- apply.sh`.
+/// SHLVL after Bash 5.2 runs `bash --noprofile --norc -- apply.sh`.
 /// Bash binds the level at startup, the sourced fragment may replace it, and
 /// exec adjusts it. An unreadable level counts as 0.
 fn shlvlAfter(incoming: ?[]const u8, touch: ShlvlTouch) i64 {
-    var level: ?i64 = adjustLevel(if (incoming) |raw| bashNumber(raw) else null, 1);
+    return shlvlAfterFor(incoming, touch, .bash52);
+}
+
+/// SHLVL after `release` runs the same apply script.
+fn shlvlAfterFor(incoming: ?[]const u8, touch: ShlvlTouch, release: BashRelease) i64 {
+    var level: ?i64 = adjustLevel(if (incoming) |raw| bashNumber(raw, release) else null, 1);
     switch (touch) {
         .keep => {},
         .clear => level = null,
-        .set => |raw| level = bashNumber(raw),
+        .set => |raw| level = bashNumber(raw, release),
     }
     return adjustLevel(level, -1);
+}
+
+/// SHLVL after the Bash that `env`'s PATH names.
+/// That Bash is read only when Bash 5.2 and Bash 5.3 leave different levels.
+fn hostShlvlAfter(a: Allocator, env: Map, incoming: ?[]const u8, touch: ShlvlTouch) i64 {
+    const old = shlvlAfterFor(incoming, touch, .bash52);
+    const new = shlvlAfterFor(incoming, touch, .bash53);
+    if (old == new) return old;
+    return switch (hostBashRelease(a, env)) {
+        .bash52 => old,
+        .bash53 => new,
+    };
+}
+
+/// The Bash release whose number parser reads SHLVL.
+/// `bash52` stands for every release before 5.3.
+/// `bash53` stands for 5.3 and later.
+pub const BashRelease = enum { bash52, bash53 };
+
+/// The release of the `bash` on `env`'s PATH.
+/// A missing or unreadable `bash`, or one without a version string, is `bash52`.
+fn hostBashRelease(a: Allocator, env: Map) BashRelease {
+    const path = resolvePath(a, "bash", env) orelse return .bash52;
+    const opened = fsx.openRegularNoAtime(fsx.cwd, path, true) catch return .bash52;
+    defer sys.close(opened.fd);
+    var buf: [64 * 1024]u8 = undefined;
+    var held: usize = 0;
+    var total: usize = 0;
+    while (total < bash_read_max) {
+        const n = sys.read(opened.fd, buf[held..]) catch return .bash52;
+        if (n == 0) return bashReleaseIn(buf[0..held]) orelse .bash52;
+        total += n;
+        const filled = held + n;
+        if (std.mem.indexOf(u8, buf[0..filled], bash_version_mark)) |at| {
+            if (filled - at >= bash_version_span) return bashReleaseIn(buf[at..filled]) orelse .bash52;
+            std.mem.copyForwards(u8, &buf, buf[at..filled]);
+            held = filled - at;
+            continue;
+        }
+        held = @min(filled, bash_version_mark.len - 1);
+        std.mem.copyForwards(u8, &buf, buf[filled - held .. filled]);
+    }
+    return bashReleaseIn(buf[0..held]) orelse .bash52;
+}
+
+const bash_read_max = 64 << 20;
+const bash_version_mark = "@(#)Bash version ";
+const bash_version_span = bash_version_mark.len + 16;
+
+/// The release named by the `@(#)Bash version MAJOR.MINOR.` string that
+/// Bash's `support/mkversion.sh` writes into the binary.
+/// Null when `bytes` holds no such string.
+pub fn bashReleaseIn(bytes: []const u8) ?BashRelease {
+    const at = std.mem.indexOf(u8, bytes, bash_version_mark) orelse return null;
+    var i = at + bash_version_mark.len;
+    const major = versionPart(bytes, &i) orelse return null;
+    const minor = versionPart(bytes, &i) orelse return null;
+    if (major > 5 or (major == 5 and minor >= 3)) return .bash53;
+    return .bash52;
+}
+
+fn versionPart(bytes: []const u8, i: *usize) ?u32 {
+    const start = i.*;
+    var value: u32 = 0;
+    while (i.* < bytes.len and std.ascii.isDigit(bytes[i.*])) : (i.* += 1) {
+        if (i.* - start >= 4) return null;
+        value = value * 10 + (bytes[i.*] - '0');
+    }
+    if (i.* == start or i.* >= bytes.len or bytes[i.*] != '.') return null;
+    i.* += 1;
+    return value;
 }
 
 /// Bash `adjust_shell_level`.
@@ -1870,10 +1946,12 @@ fn namesWorkingDirectory(pwd: ?[]const u8) bool {
     return named.dev == here.dev and named.ino == here.ino;
 }
 
-/// Bash `legal_number`: optional sign, base-10 digits, and C-locale space
-/// at the start. The trailing scan accepts only space and tab.
+/// Bash 5.2 `legal_number` or Bash 5.3 `valid_number`.
+/// Both skip C-locale space at the start and read an optional sign and base-10 digits.
+/// `bash52` skips only trailing space and tab.
+/// `bash53` skips any trailing C-locale space.
 /// Overflow and a trailing word are unreadable.
-fn bashNumber(raw: []const u8) ?i64 {
+pub fn bashNumber(raw: []const u8, release: BashRelease) ?i64 {
     var i: usize = 0;
     while (i < raw.len and bashSpace(raw[i])) i += 1;
     if (i >= raw.len) return null;
@@ -1890,10 +1968,17 @@ fn bashNumber(raw: []const u8) ?i64 {
         value = value * 10 + digit;
         i += 1;
     }
-    while (i < raw.len and (raw[i] == ' ' or raw[i] == '\t')) i += 1;
+    while (i < raw.len and trailingSpace(raw[i], release)) i += 1;
     if (i != raw.len) return null;
     if (negative and value != 0) return -value;
     return value;
+}
+
+fn trailingSpace(ch: u8, release: BashRelease) bool {
+    return switch (release) {
+        .bash52 => ch == ' ' or ch == '\t',
+        .bash53 => bashSpace(ch),
+    };
 }
 
 fn bashSpace(ch: u8) bool {
@@ -1952,6 +2037,72 @@ test "apply script shell level matches bash exec" {
     for (rows) |row| {
         const touch: ShlvlTouch = if (row.clear) .clear else if (row.set) |raw| .{ .set = raw } else .keep;
         try std.testing.expectEqual(row.want, shlvlAfter(row.incoming, touch));
+    }
+}
+
+test "bash 5.3 reads a shell level with any trailing space" {
+    const Row = struct { incoming: ?[]const u8, set: ?[]const u8, old: i64, new: i64 };
+    const rows = [_]Row{
+        .{ .incoming = "5", .set = "5\n", .old = 0, .new = 4 },
+        .{ .incoming = "5", .set = "5\r", .old = 0, .new = 4 },
+        .{ .incoming = "5", .set = "5\x0b", .old = 0, .new = 4 },
+        .{ .incoming = "5", .set = "5\x0c", .old = 0, .new = 4 },
+        .{ .incoming = "5", .set = "5 \n\t", .old = 0, .new = 4 },
+        .{ .incoming = "5\n", .set = null, .old = 0, .new = 5 },
+        .{ .incoming = "5", .set = "5 \t", .old = 4, .new = 4 },
+        .{ .incoming = "5", .set = "5\nx", .old = 0, .new = 0 },
+        .{ .incoming = "5", .set = "5\n6", .old = 0, .new = 0 },
+        .{ .incoming = "5", .set = "9223372036854775808\n", .old = 0, .new = 0 },
+    };
+    for (rows) |row| {
+        const touch: ShlvlTouch = if (row.set) |raw| .{ .set = raw } else .keep;
+        try std.testing.expectEqual(row.old, shlvlAfterFor(row.incoming, touch, .bash52));
+        try std.testing.expectEqual(row.new, shlvlAfterFor(row.incoming, touch, .bash53));
+    }
+}
+
+test "the bash version string names the release" {
+    try std.testing.expectEqual(@as(?BashRelease, .bash52), bashReleaseIn("\x00@(#)Bash version 5.2.37(1) release GNU\x00"));
+    try std.testing.expectEqual(@as(?BashRelease, .bash53), bashReleaseIn("\x00@(#)Bash version 5.3.9(1) release GNU\x00"));
+    try std.testing.expectEqual(@as(?BashRelease, .bash53), bashReleaseIn("@(#)Bash version 6.0.0(1) release GNU"));
+    try std.testing.expectEqual(@as(?BashRelease, .bash52), bashReleaseIn("@(#)Bash version 4.4.20(1) release GNU"));
+    try std.testing.expectEqual(@as(?BashRelease, null), bashReleaseIn("@(#)Bash version 5.x"));
+    try std.testing.expectEqual(@as(?BashRelease, null), bashReleaseIn("@(#)Bash version 5.3"));
+    try std.testing.expectEqual(@as(?BashRelease, null), bashReleaseIn("GNU bash, version 5.3.9"));
+}
+
+test "the bash on PATH decides a trailing newline in the shell level" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const base = try @import("scratch_test.zig").alloc(a, "eag-bash");
+    var zb: [sys.path_max:0]u8 = undefined;
+    _ = linux.mkdirat(fsx.cwd, (try sys.z(&zb, base)).ptr, 0o700);
+    defer fsx.deleteTree(a, fsx.cwd, base) catch {};
+    var env: Map = .empty;
+    try env.put(a, "PATH", base);
+    const touch: ShlvlTouch = .{ .set = "5\n" };
+    try std.testing.expectEqual(@as(i64, 0), hostShlvlAfter(a, env, "5", touch));
+
+    const path = try std.fmt.allocPrint(a, "{s}/bash", .{base});
+    const Case = struct { pad: usize, version: []const u8, want: i64 };
+    const cases = [_]Case{
+        .{ .pad = 10, .version = "@(#)Bash version 5.2.21(1) release GNU", .want = 0 },
+        .{ .pad = 10, .version = "@(#)Bash version 5.3.9(1) release GNU", .want = 4 },
+        .{ .pad = 64 * 1024 - 5, .version = "@(#)Bash version 5.3.9(1) release GNU", .want = 4 },
+        .{ .pad = 64 * 1024 - 20, .version = "@(#)Bash version 5.3.9(1) release GNU", .want = 4 },
+        .{ .pad = 10, .version = "no version", .want = 0 },
+    };
+    for (cases) |case| {
+        const body = try a.alloc(u8, case.pad + case.version.len);
+        @memset(body[0..case.pad], 0);
+        @memcpy(body[case.pad..], case.version);
+        const fd = try sys.openat(fsx.cwd, path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o700);
+        try sys.writeAll(fd, body);
+        try sys.fchmod(fd, 0o700);
+        sys.close(fd);
+        try std.testing.expectEqual(case.want, hostShlvlAfter(a, env, "5", touch));
+        try std.testing.expectEqual(@as(i64, 6), hostShlvlAfter(a, env, "5", .{ .set = "7" }));
     }
 }
 

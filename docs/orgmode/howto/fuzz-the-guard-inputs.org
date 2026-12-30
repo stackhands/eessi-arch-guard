@@ -9,6 +9,7 @@ The tests feed bytes and structured inputs to the argument, time limit and confi
 They also feed the CPU set, cgroup and cpuinfo readers, the syslog target and PEN readers, and the JSON line helpers.
 The environment map, the line splitter and the lower-casing of cpuinfo field names have targets of their own.
 =zig/fuzz_checkconfig_test.zig= feeds configuration bytes and configuration lines to =checkConfigBytes=.
+=zig/fuzz_shelllevel_test.zig= feeds shell levels to =bashNumber= and version strings to =bashReleaseIn=.
 Every test that opens a path keeps that path inside its scratch tree.
 
 ** Steps
@@ -32,6 +33,7 @@ Zig 0.17.1 prints a fuzz crash and still exits 0.
 
 The seed inputs are in =zig/fuzz_corpus/=, each framed the way =std.testing.Smith= reads it.
 The seeds of =zig/fuzz_checkconfig_test.zig= are string and byte literals in that file.
+The seeds of =zig/fuzz_shelllevel_test.zig= are string and byte literals in that file.
 =staysInside= in =zig/fuzz_scratch.zig= refuses a NUL byte and an absolute path.
 It also refuses a =..= that leaves the scratch root and a symbolic link.
 A symbolic link to =/= stays outside the scratch tree.
