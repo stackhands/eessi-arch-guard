@@ -38,6 +38,19 @@ const cgroup_seeds = [_][]const u8{
 const cgroup_op_seeds = [_][]const u8{
     corpus.seed("cgroup-ops.bin"),
     corpus.seed("cgroup-climb-ops.bin"),
+    // Nested cpuset, a path inside the root, and a mount that climbs out.
+    corpus.draws(&.{
+        .{ .eos = false },
+        .{ .int = 2 },
+        .{ .int = 3 },
+        .{ .eos = false },
+        .{ .int = 5 },
+        .{ .int = 2 },
+        .{ .eos = false },
+        .{ .int = 6 },
+        .{ .int = 2 },
+        .{ .eos = true },
+    }),
 };
 
 /// The CPU set as a comma list of ids.
@@ -354,8 +367,40 @@ fn fuzzFlagsStructured(_: void, smith: *Smith) anyerror!void {
     for (flag_names, 0..) |f, i| try testing.expectEqual(seen_line and shared[i], text.inList(got, f));
 }
 
+// Each pair draws an index into flag_heads and a mask over flag_names.
+const flag_struct_seeds = [_][]const u8{
+    corpus.draws(&.{
+        .{ .eos = false },
+        .{ .int = 0 },
+        .{ .int = 21 },
+        .{ .eos = false },
+        .{ .int = 1 },
+        .{ .int = 5 },
+        .{ .eos = true },
+    }),
+    corpus.draws(&.{
+        .{ .eos = false },
+        .{ .int = 3 },
+        .{ .int = 6 },
+        .{ .eos = false },
+        .{ .int = 4 },
+        .{ .int = 1 },
+        .{ .eos = false },
+        .{ .int = 2 },
+        .{ .int = 4 },
+        .{ .eos = true },
+    }),
+    // A features line is not a flags line, so the reader returns nothing.
+    corpus.draws(&.{
+        .{ .eos = false },
+        .{ .int = 4 },
+        .{ .int = 1 },
+        .{ .eos = true },
+    }),
+};
+
 test "fuzz readCpuFlags on structured cpuinfo lines" {
-    try testing.fuzz({}, fuzzFlagsStructured, .{ .corpus = &flag_seeds });
+    try testing.fuzz({}, fuzzFlagsStructured, .{ .corpus = &flag_struct_seeds });
 }
 
 const Mount = enum { none, clean, dotdot };
@@ -525,4 +570,110 @@ test "parseCpuSpec replays the cases the Lean 4 CPU theorem states" {
     try testing.expect(set.has(0) and set.has(4095));
     try testing.expect(guard.parseCpuSpec("4096") == null);
     try testing.expect(guard.parseCpuSpec("3-2") == null);
+}
+
+test "the CPU set, cpuinfo and cgroup seeds reach their readers" {
+    try corpus.skipWhenFuzzing();
+    try corpus.replaySlices(&cpu_seeds, 512, fuzzCpuSpec);
+    try corpus.replay(&cpu_struct_seeds, fuzzCpuStructured);
+    try corpus.replaySlices(&flag_seeds, max_input, fuzzFlags);
+    try corpus.replay(&flag_struct_seeds, fuzzFlagsStructured);
+    try corpus.replaySlices(&cgroup_seeds, 512, fuzzCgroup);
+    try corpus.replay(&cgroup_op_seeds, fuzzCgroupOps);
+
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    try testing.expectEqual(@as(usize, 7), guard.parseCpuSpec(corpus.payload("cpu-list.txt")).?.count());
+    const mask = guard.parseCpuSpec(corpus.payload("cpu-mask.txt")).?;
+    try testing.expectEqual(@as(usize, 8), mask.count());
+    try testing.expect(mask.has(0) and mask.has(7) and !mask.has(8));
+    try testing.expectEqual(@as(usize, 4), guard.parseCpuSpec(corpus.payload("cpu-hostlist.txt")).?.count());
+
+    var l = try newLayout();
+    defer l.s.deinit();
+    const cpuinfo = try l.s.path(a, "cpuinfo");
+    try l.s.write("cpuinfo", corpus.payload("cpuinfo.txt"));
+    const shared = guard.readCpuFlags(a, cpuinfo);
+    try testing.expectEqual(@as(usize, 2), shared.len);
+    try testing.expect(text.inList(shared, "fpu") and text.inList(shared, "avx2"));
+    try l.s.write("cpuinfo", corpus.payload("cpuinfo-long-s.txt"));
+    const folded = guard.readCpuFlags(a, cpuinfo);
+    try testing.expectEqual(@as(usize, 1), folded.len);
+    try testing.expectEqualStrings("avx2", folded[0]);
+
+    try writeSlot(&l, a, 0, 0);
+    try writeSlot(&l, a, 3, 9);
+    const proc_file = try l.s.path(a, "proc/cgroup");
+    const cg = try l.s.path(a, "cg");
+    try l.s.write("proc/cgroup", corpus.payload("cgroup-v2.txt"));
+    try expectCpu(guard.cgroupCpusFrom(a, proc_file, cg), 0);
+    try l.s.write("proc/cgroup", corpus.payload("cgroup-climb.txt"));
+    try expectCpu(guard.cgroupCpusFrom(a, proc_file, cg), null);
+
+    var with_flags: usize = 0;
+    var without_flags: usize = 0;
+    for (flag_struct_seeds) |entry| {
+        var smith: Smith = .{ .in = entry };
+        var seen = false;
+        var ran = false;
+        while (!smith.eos()) {
+            ran = true;
+            const head = smith.index(flag_heads.len);
+            _ = smith.value(u8);
+            if (head != 4) seen = true;
+        }
+        try testing.expect(ran);
+        try testing.expectEqual(@as(usize, 0), smith.in.?.len);
+        if (seen) with_flags += 1 else without_flags += 1;
+    }
+    try testing.expect(with_flags > 0 and without_flags > 0);
+
+    var cgroup_ops: [7]bool = @splat(false);
+    var climbed = false;
+    var stayed = false;
+    for (cgroup_op_seeds) |entry| {
+        var smith: Smith = .{ .in = entry };
+        var path: usize = 0;
+        var ran = false;
+        while (!smith.eos()) {
+            ran = true;
+            const op = smith.value(CgroupOp);
+            const arg = smith.value(u8);
+            cgroup_ops[@backingInt(op)] = true;
+            if (op == .path) path = arg % path_choices.len;
+        }
+        try testing.expect(ran);
+        try testing.expectEqual(@as(usize, 0), smith.in.?.len);
+        if (std.mem.indexOf(u8, path_choices[path], "..") != null) climbed = true else stayed = true;
+    }
+    for (cgroup_ops) |hit| try testing.expect(hit);
+    try testing.expect(climbed and stayed);
+
+    var forms: [3]bool = @splat(false);
+    var cpu_accepted = false;
+    var cpu_refused = false;
+    for (cpu_struct_seeds) |entry| {
+        var smith: Smith = .{ .in = entry };
+        const form = smith.value(CpuForm);
+        forms[@backingInt(form)] = true;
+        var pieces: usize = 0;
+        var refused = false;
+        while (!smith.eos() and pieces < 16) : (pieces += 1) {
+            const lo = smith.valueRangeAtMost(u16, 0, 4200);
+            const hi = smith.valueRangeAtMost(u16, 0, 4200);
+            switch (form) {
+                .list, .hostlist => if (hi < lo or hi >= guard.cpu_id_max) {
+                    refused = true;
+                },
+                .mask => if (namesPastBit(lo, hi)) {
+                    refused = true;
+                },
+            }
+        }
+        try testing.expectEqual(@as(usize, 0), smith.in.?.len);
+        if (pieces == 0 or refused) cpu_refused = true else cpu_accepted = true;
+    }
+    try testing.expect(forms[0] and forms[1] and forms[2]);
+    try testing.expect(cpu_accepted and cpu_refused);
 }

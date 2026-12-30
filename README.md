@@ -146,6 +146,7 @@ zig fmt --check build.zig build.zig.zon zig tests formal/comparator_check.zig
 zig build test
 zig build unit-debug
 zig build fuzz
+zig build fuzz-corpus-check
 zig build comparator
 zig build -Drelease=true
 python3 -m pip install ruff jsonschema
@@ -156,6 +157,9 @@ zig build formal -Dtla2tools=/path/to/tla2tools.jar
 
 `zig build fuzz` runs the fuzz tests of the parsers in safe optimization, bounded by `-Dfuzz-limit`.
 Zig 0.17.1 prints a fuzz crash and still exits 0, so that step fails when the output names a crash.
+`zig build fuzz-corpus-check` fails when `zig/fuzz_corpus/` contains a binary file, a `.bin` or `.gz` name in any letter case, a directory or a symlink.
+Every test run under `zig build test`, `zig build fuzz-tests`, `zig build fuzz` and `zig build suite` waits for that check.
+The named steps under `zig build test`, such as `zig build unit-debug`, wait for it too.
 `zig build unit-debug` runs the unit tests in an unstripped Debug build that keeps error and allocation traces.
 `zig build comparator` checks the Lean 4 theorems named in `formal/ComparatorChallenges/README.md` against their challenges.
 `zig build formal` checks the Lean 4 proofs in `formal/`.

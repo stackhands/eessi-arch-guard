@@ -153,3 +153,15 @@ const line_seeds = [_][]const u8{
 test "fuzz checkConfigBytes on configuration lines" {
     try testing.fuzz({}, fuzzLines, .{ .corpus = &line_seeds });
 }
+
+test "the checkConfigBytes seeds reach clean and reported files" {
+    try corpus.skipWhenFuzzing();
+    try corpus.replaySlices(&seeds, max_input, fuzzBytes);
+    try corpus.replaySlices(&line_seeds, 32, fuzzLines);
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    try testing.expectEqual(@as(usize, 0), (try checkconfig.checkConfigBytes(a, try corpus.whole(seeds[1], max_input))).len);
+    try testing.expectEqual(@as(usize, 0), (try checkconfig.checkConfigBytes(a, try corpus.whole(seeds[2], max_input))).len);
+    try testing.expect((try checkconfig.checkConfigBytes(a, try corpus.whole(seeds[3], max_input))).len > 0);
+}

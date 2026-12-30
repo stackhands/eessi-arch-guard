@@ -22,7 +22,36 @@ const syslog_seeds = [_][]const u8{
     corpus.seed("syslog-bracket.bin"),
     corpus.seed("empty.bin"),
 };
-const syslog_struct_seeds = [_][]const u8{corpus.seed("syslog-structured.bin")};
+// Scheme, host slice, port and brackets, in that order.
+// 0 is unix, 1 is journal, 2 is udp and 3 is tcp.
+// A port of 0 or above 65535 is refused.
+const syslog_struct_seeds = [_][]const u8{
+    corpus.seed("syslog-structured.bin"),
+    corpus.draws(&.{
+        .{ .int = 0 },
+        .{ .slice = "run" },
+        .{ .int = 1 },
+        .{ .int = 0 },
+    }),
+    corpus.draws(&.{
+        .{ .int = 1 },
+        .{ .slice = "run" },
+        .{ .int = 1 },
+        .{ .int = 0 },
+    }),
+    corpus.draws(&.{
+        .{ .int = 3 },
+        .{ .slice = "log" },
+        .{ .int = 0 },
+        .{ .int = 0 },
+    }),
+    corpus.draws(&.{
+        .{ .int = 2 },
+        .{ .slice = "log" },
+        .{ .int = 70000 },
+        .{ .int = 0 },
+    }),
+};
 const pen_seeds = [_][]const u8{ corpus.seed("pen.txt"), corpus.seed("empty.bin") };
 const json_seeds = [_][]const u8{ corpus.seed("json-pretty.txt"), corpus.seed("json-escapes.txt"), corpus.seed("empty.bin") };
 const env_seeds = [_][]const u8{ corpus.seed("envp.bin"), corpus.seed("empty.bin") };
@@ -235,8 +264,67 @@ fn fuzzJsonStructured(_: void, smith: *Smith) anyerror!void {
     try checkJson(a, out.items);
 }
 
+// Each draw is a JsonTok. A string token then draws a bool.
+// A number token draws an i16 from the low sixteen bits.
+const json_struct_seeds = [_][]const u8{
+    corpus.draws(&.{
+        .{ .eos = false },
+        .{ .int = 0 },
+        .{ .eos = false },
+        .{ .int = 8 },
+        .{ .int = 1 },
+        .{ .eos = false },
+        .{ .int = 5 },
+        .{ .eos = false },
+        .{ .int = 6 },
+        .{ .eos = false },
+        .{ .int = 2 },
+        .{ .eos = false },
+        .{ .int = 9 },
+        .{ .int = 32775 },
+        .{ .eos = false },
+        .{ .int = 4 },
+        .{ .eos = false },
+        .{ .int = 9 },
+        .{ .int = 32767 },
+        .{ .eos = false },
+        .{ .int = 3 },
+        .{ .eos = false },
+        .{ .int = 7 },
+        .{ .eos = false },
+        .{ .int = 1 },
+        .{ .eos = true },
+    }),
+    corpus.draws(&.{
+        .{ .eos = false },
+        .{ .int = 2 },
+        .{ .eos = false },
+        .{ .int = 8 },
+        .{ .int = 0 },
+        .{ .eos = false },
+        .{ .int = 4 },
+        .{ .eos = false },
+        .{ .int = 7 },
+        .{ .eos = false },
+        .{ .int = 0 },
+        .{ .eos = false },
+        .{ .int = 8 },
+        .{ .int = 1 },
+        .{ .eos = false },
+        .{ .int = 5 },
+        .{ .eos = false },
+        .{ .int = 9 },
+        .{ .int = 32768 },
+        .{ .eos = false },
+        .{ .int = 1 },
+        .{ .eos = false },
+        .{ .int = 3 },
+        .{ .eos = true },
+    }),
+};
+
 test "fuzz JSON line helpers on structured tokens" {
-    try testing.fuzz({}, fuzzJsonStructured, .{ .corpus = &json_seeds });
+    try testing.fuzz({}, fuzzJsonStructured, .{ .corpus = &json_struct_seeds });
 }
 
 fn buildEnvp(arena: Allocator, entries: []const []const u8) !common.proc.Envp {
@@ -454,4 +542,105 @@ test "syslog and text parsers replay the cases the Lean 4 theorems state" {
     try testing.expectEqualStrings("key", low);
     const env = try envmap.fromEnvp(a, try buildEnvp(a, &.{ "A=1", "A=2" }));
     try testing.expectEqualStrings("1", env.get("A").?);
+}
+
+test "the syslog, JSON and text seeds reach their parsers" {
+    try corpus.skipWhenFuzzing();
+    try corpus.replaySlices(&syslog_seeds, 512, fuzzTarget);
+    try corpus.replay(&syslog_struct_seeds, fuzzTargetStructured);
+    try corpus.replaySlices(&pen_seeds, 64, fuzzPen);
+    try corpus.replaySlices(&json_seeds, max_input, fuzzJson);
+    try corpus.replay(&json_struct_seeds, fuzzJsonStructured);
+    try corpus.replaySlices(&env_seeds, max_input, fuzzEnv);
+    try corpus.replay(&env_op_seeds, fuzzEnvOps);
+    try corpus.replaySlices(&line_seeds, max_input, fuzzLines);
+    try corpus.replaySlices(&lower_seeds, max_input, fuzzLower);
+
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    try testing.expectEqual(@as(u16, 514), syslog.parseTarget(corpus.payload("syslog-udp.txt")).?.port);
+    try testing.expectEqualStrings("::1", syslog.parseTarget(corpus.payload("syslog-ipv6.txt")).?.host_or_path);
+    try testing.expect(syslog.parseTarget(corpus.payload("syslog-unix.txt")) != null);
+    try testing.expect(syslog.parseTarget(corpus.payload("syslog-bracket.bin")) == null);
+    try testing.expectEqualStrings("32473", syslog.parsePen(a, corpus.payload("pen.txt")).?);
+    try testing.expectEqualStrings("{\"a\":[1,2],\"b\":\"x, y: z\"}", try jsonline.compactJsonLine(a, corpus.payload("json-pretty.txt")));
+    try testing.expectEqualStrings("{\"q\":\"a\\\"b\\\\\",\"c\":{\"d\":null}}", try jsonline.compactJsonLine(a, corpus.payload("json-escapes.txt")));
+
+    var entries: std.ArrayList([]const u8) = .empty;
+    var it = std.mem.splitScalar(u8, corpus.payload("envp.bin"), 0);
+    while (it.next()) |e| try entries.append(a, e);
+    const env = try envmap.fromEnvp(a, try buildEnvp(a, entries.items));
+    try testing.expectEqual(@as(usize, 3), env.count());
+    try testing.expectEqualStrings("/bin", env.get("PATH").?);
+
+    var lines = text.splitLines(corpus.payload("lines.bin"));
+    var n: usize = 0;
+    while (lines.next()) |_| n += 1;
+    try testing.expectEqual(@as(usize, 11), n);
+
+    try testing.expectEqualStrings("\u{3b1}\u{3c2} \u{3c3}\u{3b1}", try pylower.lower(a, corpus.payload("lower-sigma.txt")));
+    try testing.expectEqualStrings("key i\u{307}", try pylower.lower(a, corpus.payload("lower-kelvin.txt")));
+    try testing.expect(syslog.parsePen(a, corpus.payload("empty.bin")) == null);
+    try testing.expectEqualStrings("", try pylower.lower(a, corpus.payload("empty.bin")));
+
+    var schemes: [4]bool = @splat(false);
+    var accepted_targets: usize = 0;
+    var refused_targets: usize = 0;
+    for (syslog_struct_seeds) |entry| {
+        var smith: Smith = .{ .in = entry };
+        const scheme = smith.value(SchemeTok);
+        var host_buf: [40]u8 = undefined;
+        _ = smith.slice(&host_buf);
+        const port = smith.valueRangeAtMost(u32, 0, 70_000);
+        _ = smith.value(bool);
+        try testing.expectEqual(@as(usize, 0), smith.in.?.len);
+        schemes[@backingInt(scheme)] = true;
+        switch (scheme) {
+            .unix, .journal => accepted_targets += 1,
+            .udp, .tcp => {
+                if (port == 0 or port > 65535) refused_targets += 1 else accepted_targets += 1;
+            },
+        }
+    }
+    try testing.expect(schemes[0] and schemes[1] and schemes[2] and schemes[3]);
+    try testing.expect(accepted_targets > 0 and refused_targets > 0);
+
+    var saw_string = false;
+    var saw_other = false;
+    for (json_struct_seeds) |entry| {
+        var smith: Smith = .{ .in = entry };
+        var ran = false;
+        while (!smith.eos()) {
+            ran = true;
+            switch (smith.value(JsonTok)) {
+                .string => {
+                    saw_string = true;
+                    _ = smith.value(bool);
+                },
+                .number => _ = smith.value(i16),
+                else => saw_other = true,
+            }
+        }
+        try testing.expect(ran);
+        try testing.expectEqual(@as(usize, 0), smith.in.?.len);
+    }
+    try testing.expect(saw_string and saw_other);
+
+    var env_ops: [3]bool = @splat(false);
+    for (env_op_seeds) |entry| {
+        var smith: Smith = .{ .in = entry };
+        var ran = false;
+        while (!smith.eos()) {
+            ran = true;
+            env_ops[@backingInt(smith.value(EnvOp))] = true;
+            var key_buf: [8]u8 = undefined;
+            _ = smith.slice(&key_buf);
+            var val_buf: [16]u8 = undefined;
+            _ = smith.slice(&val_buf);
+        }
+        try testing.expect(ran);
+        try testing.expectEqual(@as(usize, 0), smith.in.?.len);
+    }
+    try testing.expect(env_ops[0] and env_ops[1] and env_ops[2]);
 }

@@ -1,0 +1,26 @@
+{
+  "challenge_module": "ComparatorChallenges.CompareConfig",
+  "solution_module": "CompareConfig",
+  "theorem_names": [
+    "identical_configs_no_diff",
+    "identical_fields_no_diff",
+    "symlink_refused",
+    "nonregular_refused",
+    "missing_file_usage",
+    "compare_needs_file",
+    "unset_value_differs_from_removal",
+    "removal_differs_from_unset_value",
+    "unset_value_agrees",
+    "removal_agrees",
+    "removal_renders_unset",
+    "terminated_is_usage",
+    "terminated_no_diff"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ],
+  "enable_nanoda": false
+}
