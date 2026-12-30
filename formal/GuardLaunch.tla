@@ -42,6 +42,10 @@ Next == Archdetect \/ Purge \/ Load \/ Done
 
 Spec == Init /\ [][Next]_vars
 
+\* A continuously enabled step eventually runs. Safety also holds during stalls.
+Completion == <>(phase = "load")
+FairCompletion == WF_vars(Next) => Completion
+
 ExecutableArchdetectIsDirect == ~executable \/ archMode # "bash"
 
 PlainArchdetectGoesToBash == executable \/ archMode # "direct"
