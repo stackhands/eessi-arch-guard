@@ -1,7 +1,7 @@
 # Comparator challenges
 
 `formal/ComparatorChallenges/Model.lean` is the shared vocabulary.
-Each challenge module imports it and states its theorems with `sorry`.
+Each challenge module imports its vocabulary and proves the statements that the comparator checks against the solution module.
 `formal/FuzzInputs.lean` and `formal/SyslogHost.lean` import the same vocabulary and prove those statements.
 `EnvRuleLine`, `Explain`, `GuardLaunch` and `CheckConfig` each have a model of their own in `NAMEModel.lean`.
 `formal/NAME.lean` and the challenge `NAME.lean` both import that model.
