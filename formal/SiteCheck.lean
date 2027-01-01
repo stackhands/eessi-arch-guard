@@ -2,11 +2,7 @@
   Data invariants for gate and countFits in zig/sitetools.zig.
 -/
 
-def i64Max : Nat := 9223372036854775807
-
-def countFits : Option Nat → Bool
-  | none => true
-  | some n => decide (n ≤ i64Max)
+import ComparatorChallenges.SiteCheckModel
 
 theorem countFits_absent : countFits none = true :=
   rfl
@@ -20,20 +16,6 @@ theorem countFits_bound : countFits (some i64Max) = true := by
 theorem countFits_past (n : Nat) (h : i64Max < n) : countFits (some n) = false := by
   simp [countFits]
   omega
-
-inductive Gate where
-  | ok
-  | behind
-  | invalid
-  deriving DecidableEq, Repr
-
-def gate (found : Option Nat) (minimum : Option Nat) : Gate :=
-  match found with
-  | none => Gate.invalid
-  | some f =>
-    match minimum with
-    | none => Gate.ok
-    | some m => if f < m then Gate.behind else Gate.ok
 
 theorem missing_revision_is_invalid (minimum : Option Nat) :
     gate none minimum = Gate.invalid :=
@@ -51,11 +33,6 @@ theorem current_revision_is_ok (f m : Nat) (h : m ≤ f) :
 theorem found_without_minimum_is_ok (f : Nat) :
     gate (some f) none = Gate.ok :=
   rfl
-
-def exitOf : Gate → Nat
-  | Gate.ok => 0
-  | Gate.behind => 1
-  | Gate.invalid => 2
 
 theorem exit_codes :
     exitOf Gate.ok = 0 ∧ exitOf Gate.behind = 1 ∧ exitOf Gate.invalid = 2 := by

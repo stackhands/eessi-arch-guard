@@ -161,6 +161,7 @@ pub fn main(init: std.process.Init) !u8 {
     try mismatchRefusals(&d);
     try archdetectDoubleHooks(&d);
     try cpuFamilyFallback(&d);
+    try excludedFamilyCpu(&d);
     try scopedCpuinfoUsesTmpdir(&d);
     try stubContracts(&d);
     try compareConfigTerm(&d);
@@ -461,7 +462,42 @@ const gnr = "x86_64/intel/graniterapids";
 const kvm_cpuinfo = @embedFile("fixtures/cpuinfo/sapphirerapids-kvm-no-waitpkg.cpuinfo");
 const spr_cpuinfo = @embedFile("fixtures/cpuinfo/sapphirerapids-8488C.cpuinfo");
 
+// The guard reads the inherited affinity mask even when cpuinfo is a fixture.
+fn assignedProcessor() !usize {
+    var mask: [4096 / 8]u8 = @splat(0);
+    const rc = linux.syscall3(.sched_getaffinity, 0, mask.len, @intFromPtr(&mask));
+    const size: isize = @bitCast(rc);
+    if (size <= 0 or size > mask.len) return error.UnavailableAffinity;
+    for (mask[0..@intCast(size)], 0..) |byte, index| {
+        if (byte != 0) return index * 8 + @ctz(byte);
+    }
+    return error.EmptyAffinity;
+}
+
+fn processorInfo(a: Allocator, fixture: []const u8, id: usize) ![]const u8 {
+    const first = "processor       : 0\n";
+    if (!std.mem.startsWith(u8, fixture, first)) return error.UnexpectedCpuinfo;
+    return std.fmt.allocPrint(a, "processor       : {d}\n{s}", .{ id, fixture[first.len..] });
+}
+
+fn excludedFamilyCpu(d: *Driver) !void {
+    const cpu = try assignedProcessor();
+    const s = try d.site();
+    try addCpu(d.a, d.io, s, spr);
+    try addModule(d.a, d.io, s, spr, "R/4.4.2");
+    var e = try envFor(d, s, spr);
+    try e.put("SLURM_CPU_BIND_LIST", try std.fmt.allocPrint(d.a, "cpu[{d}]", .{cpu}));
+    // A lone processor zero can represent a renumbered one-CPU container.
+    const other = if (cpu == 1) @as(usize, 2) else 1;
+    try write(d.io, s.cpuinfo, try processorInfo(d.a, spr_cpuinfo, other));
+    const ran = try run(d, &.{ d.guard, "--strict", "--json" }, &e, null, null);
+    const excluded = ran.code == 78 and contains(ran.stdout, "\"cause\": \"no-software-dir\"") and
+        contains(ran.stdout, "\"decision\": \"failed\"") and contains(ran.stdout, "\"now\": null");
+    d.expect("an excluded processor cannot select a software tree", excluded, ran.stdout);
+}
+
 fn cpuFamilyFallback(d: *Driver) !void {
+    const cpu = try assignedProcessor();
     const rows = [_]FamilyRow{
         .{
             .cpuinfo = kvm_cpuinfo,
@@ -511,7 +547,7 @@ fn cpuFamilyFallback(d: *Driver) !void {
         const s = try d.site();
         for (row.trees) |tree| try addCpu(d.a, d.io, s, tree);
         for (row.modules) |tree| try addModule(d.a, d.io, s, tree, "R/4.4.2");
-        var info = row.cpuinfo;
+        var info = try processorInfo(d.a, row.cpuinfo, cpu);
         if (row.rewrite) {
             info = try std.mem.replaceOwned(u8, d.a, info, "model           : 143", "model           : 173");
         }

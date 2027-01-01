@@ -55,6 +55,19 @@ fn addLakeLean(b: *std.Build, step: *std.Build.Step, pin: *std.Build.Step, file:
     step.dependOn(&run.step);
 }
 
+/// Make every run that `step` starts, directly or through another named
+/// step, wait for `gate`.
+fn gateRuns(step: *std.Build.Step, gate: *std.Build.Step) void {
+    for (step.dependencies.items) |dep| {
+        if (dep == gate) continue;
+        switch (dep.tag) {
+            .top_level => gateRuns(dep, gate),
+            .run => dep.dependOn(gate),
+            else => {},
+        }
+    }
+}
+
 fn guardModule(
     b: *std.Build,
     root: []const u8,
@@ -127,11 +140,6 @@ pub fn build(b: *std.Build) void {
     lean_pin.expectExitCode(0);
     lean_pin.expectStdOutMatch("version 4.34.1,");
     formal.dependOn(&lean_pin.step);
-    const lean_run = b.addSystemCommand(&.{ "lean", "SiteCheck.lean" });
-    lean_run.setCwd(formal_dir);
-    lean_run.has_side_effects = true;
-    lean_run.step.dependOn(&lean_pin.step);
-    formal.dependOn(&lean_run.step);
     const broken_lean = [_][]const u8{
         "broken/CountFitsBound.lean",
         "broken/CountFitsPast.lean",
@@ -248,7 +256,6 @@ pub fn build(b: *std.Build) void {
     addScoutTlc(b, formal, tla_jar, "formal/Explain.tla", "formal/Explain-broken-decision.cfg", ".zig-cache/tlc-explain-decision", 12, "Invariant ExplainedIsGuard is violated");
     addScoutTlc(b, formal, tla_jar, "formal/Explain.tla", "formal/Explain-broken-strict.cfg", ".zig-cache/tlc-explain-strict", 12, "Invariant StrictFailedIs78 is violated");
     addScoutTlc(b, formal, tla_jar, "formal/Explain.tla", "formal/Explain-broken-modes.cfg", ".zig-cache/tlc-explain-modes", 12, "Invariant ExplainReplacesModes is violated");
-    addScoutLean(b, formal, &lean_pin.step, "CompareConfig.lean", false);
     addScoutLean(b, formal, &lean_pin.step, "broken/IdenticalConfigs.lean", true);
     addScoutLean(b, formal, &lean_pin.step, "broken/SymlinkRefused.lean", true);
     addScoutLean(b, formal, &lean_pin.step, "broken/NonRegularRefused.lean", true);
@@ -266,7 +273,6 @@ pub fn build(b: *std.Build) void {
     addScoutTlc(b, formal, tla_jar, "formal/CompareConfig.tla", "formal/CompareConfig-broken-terminated.cfg", ".zig-cache/tlc-compare-config-terminated", 12, "Invariant TerminatedIsUsage is violated");
     addScoutTlc(b, formal, tla_jar, "formal/CompareConfig.tla", "formal/CompareConfig-broken-env.cfg", ".zig-cache/tlc-compare-config-env", 12, "Invariant StoredEnvCompared is violated");
 
-    addScoutLean(b, formal, &lean_pin.step, "StatxWait.lean", false);
     addScoutLean(b, formal, &lean_pin.step, "broken/RecvBlocks.lean", true);
     addScoutLean(b, formal, &lean_pin.step, "broken/HungDrops.lean", true);
     addScoutLean(b, formal, &lean_pin.step, "broken/ReadyReceives.lean", true);
@@ -356,6 +362,21 @@ pub fn build(b: *std.Build) void {
         "BashNumber.lean",
         "ComparatorChallenges/BashNumberModel.lean",
         "ComparatorChallenges/BashNumber.lean",
+        "CompareConfig.lean",
+        "ComparatorChallenges/CompareConfigModel.lean",
+        "ComparatorChallenges/CompareConfig.lean",
+        "SiteCheck.lean",
+        "ComparatorChallenges/SiteCheckModel.lean",
+        "ComparatorChallenges/SiteCheck.lean",
+        "FuzzSeeds.lean",
+        "ComparatorChallenges/FuzzSeedsModel.lean",
+        "ComparatorChallenges/FuzzSeeds.lean",
+        "StatxWait.lean",
+        "ComparatorChallenges/StatxWaitModel.lean",
+        "ComparatorChallenges/StatxWait.lean",
+        "ChallengeDiscovery.lean",
+        "ComparatorChallenges/ChallengeDiscoveryModel.lean",
+        "ComparatorChallenges/ChallengeDiscovery.lean",
     }) |file| {
         addLakeLean(b, formal, &lean_pin.step, file);
     }
@@ -388,6 +409,38 @@ pub fn build(b: *std.Build) void {
     addScoutTlc(b, formal, tla_jar, "formal/BashNumber.tla", "formal/BashNumber-broken-read.cfg", ".zig-cache/tlc-bash-number-read", 12, "Invariant ReadOnlyOnDifference is violated");
     addScoutTlc(b, formal, tla_jar, "formal/BashNumber.tla", "formal/BashNumber-broken-type.cfg", ".zig-cache/tlc-bash-number-type", 12, "Invariant TypeOK is violated");
 
+    addScoutLean(b, formal, &lean_pin.step, "broken/MovedSeedKeepsBytes.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/MovedSeedIsInSource.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/DrawsFrameAsSmithReads.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/SeedIsReadWhole.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/BinaryNameRefused.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/BinaryContentRefused.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/PlainOrAbsentCorpusAccepted.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/EveryStepWaitsForCorpus.lean", true);
+    addScoutTlc(b, formal, tla_jar, "formal/FuzzSeeds.tla", "formal/FuzzSeeds.cfg", ".zig-cache/tlc-fuzz-seeds", 0, "No error has been found.");
+    addScoutTlc(b, formal, tla_jar, "formal/FuzzSeeds.tla", "formal/FuzzSeeds-broken-bytes.cfg", ".zig-cache/tlc-fuzz-seeds-bytes", 12, "Invariant SeedKept is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/FuzzSeeds.tla", "formal/FuzzSeeds-broken-read.cfg", ".zig-cache/tlc-fuzz-seeds-read", 12, "Invariant SeedReadWhole is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/FuzzSeeds.tla", "formal/FuzzSeeds-broken-name.cfg", ".zig-cache/tlc-fuzz-seeds-name", 12, "Invariant BinaryNameRefused is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/FuzzSeeds.tla", "formal/FuzzSeeds-broken-content.cfg", ".zig-cache/tlc-fuzz-seeds-content", 12, "Invariant BinaryContentRefused is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/FuzzSeeds.tla", "formal/FuzzSeeds-broken-gate.cfg", ".zig-cache/tlc-fuzz-seeds-gate", 12, "Invariant EveryStepGated is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/FuzzSeeds.tla", "formal/FuzzSeeds-broken-type.cfg", ".zig-cache/tlc-fuzz-seeds-type", 12, "Invariant TypeOK is violated");
+
+    addScoutLean(b, formal, &lean_pin.step, "broken/EveryJsonFound.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/OtherEntriesSkipped.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/FoundInNameOrder.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/EmptySetRefused.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/UnnamedChallengeRefused.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/CheckedEqualsFound.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/BuildBeforeCheck.lean", true);
+    addScoutTlc(b, formal, tla_jar, "formal/ChallengeDiscovery.tla", "formal/ChallengeDiscovery.cfg", ".zig-cache/tlc-challenge-discovery", 0, "No error has been found.");
+    addScoutTlc(b, formal, tla_jar, "formal/ChallengeDiscovery.tla", "formal/ChallengeDiscovery-broken-found.cfg", ".zig-cache/tlc-challenge-discovery-found", 12, "Invariant EveryChallengeFound is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/ChallengeDiscovery.tla", "formal/ChallengeDiscovery-broken-others.cfg", ".zig-cache/tlc-challenge-discovery-others", 12, "Invariant OnlyChallengesFound is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/ChallengeDiscovery.tla", "formal/ChallengeDiscovery-broken-empty.cfg", ".zig-cache/tlc-challenge-discovery-empty", 12, "Invariant EmptyRefused is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/ChallengeDiscovery.tla", "formal/ChallengeDiscovery-broken-orphan.cfg", ".zig-cache/tlc-challenge-discovery-orphan", 12, "Invariant OrphanRefused is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/ChallengeDiscovery.tla", "formal/ChallengeDiscovery-broken-checked.cfg", ".zig-cache/tlc-challenge-discovery-checked", 12, "Invariant CheckedEqualsDisk is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/ChallengeDiscovery.tla", "formal/ChallengeDiscovery-broken-build.cfg", ".zig-cache/tlc-challenge-discovery-build", 12, "Invariant BuiltBeforeCheck is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/ChallengeDiscovery.tla", "formal/ChallengeDiscovery-broken-type.cfg", ".zig-cache/tlc-challenge-discovery-type", 12, "Invariant TypeOK is violated");
+
     const comparator_mode = b.option([]const u8, "comparator-mode", "auto, comparator or fallback") orelse "auto";
     if (!std.mem.eql(u8, comparator_mode, "auto") and !std.mem.eql(u8, comparator_mode, "comparator") and !std.mem.eql(u8, comparator_mode, "fallback")) {
         std.debug.print("-Dcomparator-mode must be auto, comparator or fallback, found {s}\n", .{comparator_mode});
@@ -411,12 +464,24 @@ pub fn build(b: *std.Build) void {
     comparator.dependOn(&comparator_run.step);
     formal.dependOn(comparator);
 
+    const corpus_mod = b.createModule(.{
+        .root_source_file = b.path("zig/fuzz_corpus_check.zig"),
+        .target = b.graph.host,
+        .optimize = .ReleaseSafe,
+    });
+    const corpus_run = b.addRunArtifact(b.addExecutable(.{ .name = "fuzz-corpus-check", .root_module = corpus_mod }));
+    corpus_run.setCwd(b.path("."));
+    corpus_run.has_side_effects = true;
+    corpus_run.expectExitCode(0);
+    b.step("fuzz-corpus-check", "Refuse a binary file, a .bin or .gz name in any letter case, a directory or a symlink in zig/fuzz_corpus/").dependOn(&corpus_run.step);
+
     const fuzz_replay = b.addTest(.{ .root_module = guardModule(b, "zig/fuzz_test.zig", target, optimize, strip, options.createModule()) });
 
     // Debug mode in Zig 0.17.1 can stop the fuzzer with "pcs_len was zero",
     // so the fuzz tests are compiled in safe optimization.
     const fuzz_tests = b.addTest(.{ .root_module = guardModule(b, "zig/fuzz_test.zig", target, .ReleaseSafe, false, options.createModule()) });
     const run_fuzz_tests = b.addRunArtifact(fuzz_tests);
+    run_fuzz_tests.step.dependOn(&corpus_run.step);
     b.step("fuzz-tests", "Run the fuzz tests in safe optimization, fuzzing under --fuzz").dependOn(&run_fuzz_tests.step);
 
     const fuzz_limit = b.option(u32, "fuzz-limit", "Iterations of zig build fuzz, from 1 to 1000000") orelse 1000;
@@ -451,6 +516,7 @@ pub fn build(b: *std.Build) void {
     const fuzz = b.step("fuzz", "Fuzz the eessi-arch-guard parsers in safe optimization with a bounded --fuzz limit");
     fuzz.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = gate_mod })).step);
     fuzz.dependOn(&fuzz_run.step);
+    gateRuns(fuzz, &corpus_run.step);
 
     // Error return traces and SafeAllocator allocation traces are kept
     // only in an unstripped Debug build.
@@ -531,6 +597,7 @@ pub fn build(b: *std.Build) void {
     // test_utf8_output_decodes_with_utf8_mode_off clears TOOL_BIN and reads
     // zig-out/bin/eessi-arch-guard.
     suite.step.dependOn(b.getInstallStep());
+    suite.step.dependOn(&corpus_run.step);
     const suite_step = b.step("suite", "Run the Python test suite against the binary");
     suite_step.dependOn(&suite.step);
     suite_step.dependOn(b.getInstallStep());
@@ -552,6 +619,7 @@ pub fn build(b: *std.Build) void {
     stubs.dependOn(&b.addInstallArtifact(native_cases, .{}).step);
     b.getInstallStep().dependOn(stubs);
     test_step.dependOn(stubs);
+    gateRuns(test_step, &corpus_run.step);
 }
 
 fn addDouble(b: *std.Build, target: std.Build.ResolvedTarget, name: []const u8, source: []const u8) *std.Build.Step.Compile {

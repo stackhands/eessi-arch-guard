@@ -4,6 +4,7 @@
 //! --fuzz limit.
 test {
     _ = @import("fuzz_corpus.zig");
+    _ = @import("fuzz_corpus_test.zig");
     _ = @import("fuzz_scratch.zig");
     _ = @import("fuzz_main_test.zig");
     _ = @import("fuzz_checkconfig_test.zig");

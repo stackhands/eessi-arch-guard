@@ -17,6 +17,13 @@ const arg_seeds = [_][]const u8{
 const arg_struct_seeds = [_][]const u8{
     corpus.seed("args-structured.bin"),
     corpus.seed("args-help.bin"),
+    // A short option, the one token the two files above do not draw.
+    corpus.draws(&.{
+        .{ .eos = false },
+        .{ .int = 7 },
+        .{ .slice = "x" },
+        .{ .eos = true },
+    }),
 };
 const timeout_seeds = [_][]const u8{
     corpus.seed("timeout-plain.txt"),
@@ -24,7 +31,16 @@ const timeout_seeds = [_][]const u8{
     corpus.seed("timeout-unicode.txt"),
     corpus.seed("empty.bin"),
 };
-const timeout_struct_seeds = [_][]const u8{corpus.seed("timeout-structured.bin")};
+// Each entry draws whole seconds, milliseconds, the minus sign and the exponent.
+const timeout_struct_seeds = [_][]const u8{
+    corpus.seed("timeout-structured.bin"),
+    corpus.draws(&.{
+        .{ .int = 12 },
+        .{ .int = 5 },
+        .{ .int = 0 },
+        .{ .int = 1 },
+    }),
+};
 const config_seeds = [_][]const u8{
     corpus.seed("config-site.txt"),
     corpus.seed("config-env.txt"),
@@ -32,7 +48,28 @@ const config_seeds = [_][]const u8{
     corpus.seed("config-bad-utf8.bin"),
     corpus.seed("empty.bin"),
 };
-const config_op_seeds = [_][]const u8{corpus.seed("config-ops.bin")};
+const config_op_seeds = [_][]const u8{
+    corpus.seed("config-ops.bin"),
+    // target, a section other than [[env]], and a blank line.
+    corpus.draws(&.{
+        .{ .eos = false },
+        .{ .int = 5 },
+        .{ .slice = "x86_64" },
+        .{ .slice = "zen4" },
+        .{ .int = 0 },
+        .{ .eos = false },
+        .{ .int = 6 },
+        .{ .slice = "site" },
+        .{ .slice = "" },
+        .{ .int = 0 },
+        .{ .eos = false },
+        .{ .int = 7 },
+        .{ .slice = "" },
+        .{ .slice = "" },
+        .{ .int = 0 },
+        .{ .eos = true },
+    }),
+};
 
 const flags = [_][]const u8{ "shell", "strict", "dry-run", "explain", "restore", "json", "check-submit", "check-mount", "check-revision", "require-input" };
 const values = [_][]const u8{ "chain", "timeout", "syslog", "partition", "constraint", "eb-stack", "target", "repo", "site", "eessi", "modulepath", "mountinfo", "stat", "min", "compare-config", "check-config" };
@@ -527,4 +564,99 @@ test "parseConfigBytes stops at the section the Lean 4 configuration theorem sta
     try testing.expectEqual(@as(usize, 1), got.count());
     try testing.expectEqualStrings("1", got.get("a").?);
     _ = text;
+}
+
+test "the argument, timeout and configuration seeds reach their parsers" {
+    try corpus.skipWhenFuzzing();
+    try corpus.replaySlices(&arg_seeds, max_input, fuzzArgs);
+    try corpus.replay(&arg_struct_seeds, fuzzArgsStructured);
+    try corpus.replaySlices(&timeout_seeds, 256, fuzzTimeout);
+    try corpus.replay(&timeout_struct_seeds, fuzzTimeoutStructured);
+    try corpus.replaySlices(&config_seeds, max_input, fuzzConfig);
+    try corpus.replay(&config_op_seeds, fuzzConfigOps);
+
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+
+    var argv: std.ArrayList([]const u8) = .empty;
+    var it = std.mem.splitScalar(u8, corpus.payload("args.bin"), 0);
+    while (it.next()) |tok| try argv.append(a, tok);
+    const args = try main.parseArgs(a, argv.items);
+    try testing.expect(args.shell and args.json);
+    try testing.expectEqualStrings("5", args.timeout.?);
+    try testing.expectEqualStrings("/bin/true", args.chain.?);
+
+    try testing.expectEqual(@as(?f64, 30), main.parseTimeout(a, corpus.payload("timeout-plain.txt")));
+    try testing.expectEqual(@as(?f64, 100.05), main.parseTimeout(a, corpus.payload("timeout-padded.txt")));
+    try testing.expectEqual(@as(?f64, 30), main.parseTimeout(a, corpus.payload("timeout-unicode.txt")));
+
+    var accepted: usize = 0;
+    for (timeout_struct_seeds) |entry| {
+        var smith: Smith = .{ .in = entry };
+        const whole = smith.valueRangeAtMost(u32, 0, 3_000_000);
+        const milli = smith.valueRangeAtMost(u16, 0, 999);
+        const sign = smith.value(bool);
+        const exp = smith.valueRangeAtMost(u8, 0, 3);
+        const s = try std.fmt.allocPrint(a, "{s}{d}.{d:0>3}e{d}", .{ if (sign) "-" else "", whole, milli, exp });
+        if (main.parseTimeout(a, s) != null) accepted += 1;
+    }
+    try testing.expectEqual(@as(usize, 1), accepted);
+
+    var bad: std.ArrayList([]const u8) = .empty;
+    try testing.expectEqual(@as(usize, 2), (try main.parseConfigBytes(a, corpus.payload("config-site.txt"), &bad)).count());
+    try testing.expectEqual(@as(usize, 3), (try main.parseConfigBytes(a, corpus.payload("config-crlf.txt"), &bad)).count());
+    _ = try main.parseConfigBytes(a, corpus.payload("config-bad-utf8.bin"), &bad);
+    try testing.expectEqual(@as(usize, 1), bad.items.len);
+    try testing.expectEqual(@as(usize, 2), (try main.parseEnvRules(a, corpus.payload("config-env.txt"))).len);
+    try testing.expect(main.parseTimeout(a, corpus.payload("empty.bin")) == null);
+
+    var arg_kinds: [8]bool = @splat(false);
+    for (arg_struct_seeds) |entry| {
+        var smith: Smith = .{ .in = entry };
+        var ran = false;
+        while (!smith.eos()) {
+            ran = true;
+            arg_kinds[@backingInt(smith.value(ArgTok))] = true;
+            var buf: [32]u8 = undefined;
+            _ = smith.slice(&buf);
+        }
+        try testing.expect(ran);
+        try testing.expectEqual(@as(usize, 0), smith.in.?.len);
+    }
+    for (arg_kinds) |hit| try testing.expect(hit);
+
+    var refused_timeout = false;
+    for (timeout_struct_seeds) |entry| {
+        var smith: Smith = .{ .in = entry };
+        const whole = smith.valueRangeAtMost(u32, 0, 3_000_000);
+        const milli = smith.valueRangeAtMost(u16, 0, 999);
+        const sign = smith.value(bool);
+        const exp = smith.valueRangeAtMost(u8, 0, 3);
+        try testing.expectEqual(@as(usize, 0), smith.in.?.len);
+        const scale = std.math.pow(f64, 10.0, @floatFromInt(exp));
+        const expect_v = (@as(f64, @floatFromInt(whole)) + @as(f64, @floatFromInt(milli)) / 1000.0) * scale;
+        if (sign or expect_v == 0 or expect_v > main.timeout_max) refused_timeout = true;
+    }
+    try testing.expect(accepted == 1 and refused_timeout);
+
+    var config_ops: [8]bool = @splat(false);
+    var endings: [3]bool = @splat(false);
+    for (config_op_seeds) |entry| {
+        var smith: Smith = .{ .in = entry };
+        var ran = false;
+        while (!smith.eos()) {
+            ran = true;
+            config_ops[@backingInt(smith.value(ConfigOp))] = true;
+            var key_buf: [16]u8 = undefined;
+            _ = smith.slice(&key_buf);
+            var val_buf: [16]u8 = undefined;
+            _ = smith.slice(&val_buf);
+            endings[@backingInt(smith.value(Ending))] = true;
+        }
+        try testing.expect(ran);
+        try testing.expectEqual(@as(usize, 0), smith.in.?.len);
+    }
+    for (config_ops) |hit| try testing.expect(hit);
+    for (endings) |hit| try testing.expect(hit);
 }

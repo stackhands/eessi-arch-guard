@@ -1,4 +1,4 @@
-# Security Policy
+# Security policy
 
 ## Supported versions
 
@@ -9,7 +9,7 @@ Security fixes apply to the latest tagged release (`vX.Y.Z`) on `main`.
 - A site prolog and the module environment it reloads are trusted only as far
   as the files and commands the host itself provides. Review an untrusted
   prefix before pointing the guard at it.
-- Run the guard under the scheduler account that owns the task, with
+- Run the guard under the scheduler account running the task, with
   least-privilege credentials and without unrelated secrets in the environment.
 - Treat release checksums, GitHub build provenance attestations, and lockfiles
   (`build.zig.zon`, `pixi.lock`) as part of the security surface.
@@ -20,7 +20,7 @@ Please **do not** open a public GitHub issue for security vulnerabilities.
 
 Email the maintainer privately at [rgoswami@ieee.org](mailto:rgoswami@ieee.org)
 with the affected version/tag or commit SHA, a minimal reproducer, and the
-observed impact. Do not include credentials or private site configuration.
+observed impact. Omit credentials and private site configuration.
 
 ## Response targets
 
@@ -31,5 +31,5 @@ observed impact. Do not include credentials or private site configuration.
 
 ## Safe harbor
 
-Good-faith security research that avoids degrading service availability or
-exfiltrating user data will not face legal action.
+Security researchers acting in good faith without degrading service
+availability or exfiltrating user data face no legal action.

@@ -6,10 +6,11 @@
 
 Use this to run the fuzz tests of eessi-arch-guard.
 The tests feed bytes and structured inputs to the argument, time limit and configuration parsers.
-They also feed the CPU set, cgroup and cpuinfo readers, the syslog target and PEN readers, and the JSON line helpers.
-The environment map, the line splitter and the lower-casing of cpuinfo field names have targets of their own.
+They also feed the CPU set, cgroup and cpuinfo readers, the syslog target and Private Enterprise Number (PEN) readers, and the JSON line helpers.
+Three targets have separate fuzzers: the environment map, the line splitter, and lower-cased cpuinfo field names.
 =zig/fuzz_checkconfig_test.zig= feeds configuration bytes and configuration lines to =checkConfigBytes=.
 =zig/fuzz_shelllevel_test.zig= feeds shell levels to =bashNumber= and version strings to =bashReleaseIn=.
+=zig/fuzz_corpus_test.zig= checks that =checkFile= accepts only plain text under a plain name.
 Every test that opens a path keeps that path inside its scratch tree.
 
 ** Steps
@@ -31,20 +32,27 @@ Zig 0.17.1 prints a fuzz crash and still exits 0.
    zig build test
    #+end_src
 
-The seed inputs are in =zig/fuzz_corpus/=, each framed the way =std.testing.Smith= reads it.
-The seeds of =zig/fuzz_checkconfig_test.zig= are string and byte literals in that file.
-The seeds of =zig/fuzz_shelllevel_test.zig= are string and byte literals in that file.
-=staysInside= in =zig/fuzz_scratch.zig= refuses a NUL byte and an absolute path.
+The 41 named seed inputs are string and byte literals in =zig/fuzz_corpus.zig=.
+=literal= frames one slice and =draws= frames a sequence of values, each the way =std.testing.Smith= reads it.
+Each fuzz test file replays its seeds and fails when a test leaves bytes unread or a slice is longer than its buffer.
+Write a new seed as a literal in source.
+=zig/fuzz_corpus/= is absent from the repository.
+When that directory exists, =zig build fuzz-corpus-check= fails on a binary file, on a name that ends in =.bin= or =.gz= in any letter case, and on a directory or a symlink.
+Every test run under =zig build test=, =zig build fuzz-tests=, =zig build fuzz= and =zig build suite= waits for that check.
+Both =zig/fuzz_checkconfig_test.zig= and =zig/fuzz_shelllevel_test.zig= store their seeds inline as string and byte literals.
+=staysInside= in =zig/fuzz_scratch.zig= refuses a null byte and an absolute path.
 It also refuses a =..= that leaves the scratch root and a symbolic link.
 A symbolic link to =/= stays outside the scratch tree.
-=zig/fuzz_corpus/cgroup-climb.txt= holds a cgroup path that climbs out of the cgroup root.
+=cgroup-climb.txt= contains a cgroup path that climbs out of the cgroup root.
 =cgroupCpusFrom= refuses that path.
-=zig/fuzz_corpus/syslog-bracket.bin= holds a UDP host that contains both a colon and a closing bracket.
+=syslog-bracket.bin= contains a User Datagram Protocol (UDP) host that includes both a colon and a closing bracket.
 =parseTarget= refuses that host.
-=zig/fuzz_corpus/cpu-mask-past.bin= draws an even bit past =cpu_id_max=.
+=cpu-mask-past.bin= draws an even bit past =cpu_id_max=.
 That mask names bit =cpu_id_max=, and =parseCpuSpec= refuses it.
-=zig/fuzz_corpus/cpu-mask-clipped.bin= draws an odd bit past =cpu_id_max=.
+=cpu-mask-clipped.bin= draws an odd bit past =cpu_id_max=.
 That mask leaves the bit out, and =parseCpuSpec= keeps the in-range bits.
+The structured syslog seeds draw a unix path, a journal path, an accepted UDP port and a refused port.
+One structured cpuinfo seed draws only a features line, and =readCpuFlags= returns nothing from it.
 
 3. Run the unit tests in Debug:
 

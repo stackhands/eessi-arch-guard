@@ -1,0 +1,22 @@
+{
+  "challenge_module": "ComparatorChallenges.SiteCheck",
+  "solution_module": "SiteCheck",
+  "theorem_names": [
+    "countFits_absent",
+    "countFits_iff",
+    "countFits_bound",
+    "countFits_past",
+    "missing_revision_is_invalid",
+    "older_revision_is_behind",
+    "current_revision_is_ok",
+    "found_without_minimum_is_ok",
+    "exit_codes"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ],
+  "enable_nanoda": false
+}
