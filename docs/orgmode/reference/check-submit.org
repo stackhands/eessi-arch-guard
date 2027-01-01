@@ -5,7 +5,7 @@
 * Check-submit inputs and statuses
 
 =--check-submit= is an opt-in, read-only command mode.
-It is not active in the Slurm =TaskProlog= mode.
+The Slurm =TaskProlog= path leaves this mode inactive.
 
 ** Command
 
@@ -17,7 +17,7 @@ eessi-arch-guard --check-submit --target TARGET [--eb-stack PATH] [--json]
 | Input | Source | Rule |
 |---|---|---|
 | loaded modules | =LOADEDMODULES= | Colon-separated safe module names. The one =EESSI/VERSION= management module is not part of an architecture module tree and is omitted from the comparison. |
-| partition | =--partition NAME= | Required unless =--target= is given. =NAME= is 1 to 64 letters, digits, underscores, dots, pluses, or hyphens. |
+| partition | =--partition NAME= | Required unless =--target= is given. =NAME= is 1 to 64 letters, digits, =_=, dots, pluses, or hyphens. |
 | constraint | =--constraint NAME= | Optional, with the same grammar. Its mapping must select the same target as the partition mapping. |
 | target | =--target TARGET= | In place of =--partition= and =--constraint=, which it excludes: an EESSI CPU target such as =x86_64/amd/zen4=, a safe relative subdirectory. No site configuration is read, so any user can check a target before submitting to it. |
 | target prefix | =EESSI_PREFIX= and =EESSI_OS_TYPE= | The module inventory is =EESSI_PREFIX/software/EESSI_OS_TYPE/TARGET/modules/all=. |
@@ -31,7 +31,7 @@ Directories are never changed.
 
 ** Site-map keys
 
-The existing =eessi-arch-guard.conf= format holds the selector map:
+The existing =eessi-arch-guard.conf= format stores the selector map:
 
 #+begin_example
 submit_target.partition.cpu = x86_64/amd/zen4
@@ -59,7 +59,7 @@ eb-stack stack arch --arch TARGET \
 #+end_example
 
 The empty =--unsupported= file keeps this command about presence in the installed tree.
-It does not apply =eb-stack='s build-support policy.
+The check skips =eb-stack='s build-support policy.
 The temporary files are removed after the subprocess exits.
 
 ** Exit statuses
@@ -68,13 +68,13 @@ The temporary files are removed after the subprocess exits.
 |---+---|
 | =0= | Every loaded application module is in the target inventory. |
 | =1= | One or more loaded modules are absent. Each missing module is named on standard error. |
-| =2= | An input, mapping, target path, planner executable, or planner result is invalid. This includes an unavailable target module tree, for example when the client mount is not ready. |
+| =2= | Invalid input, mapping, target path, planner executable, or planner output, including an unavailable target module tree (for example when the client mount is not ready). |
 
 The mode never invokes Lmod, =--restore=, =sbatch=, or a provisioning command.
 
 ** JSON
 
-With =--json=, stdout is one ASCII JSON object instead of the availability line.
+With =--json=, stdout is one =ASCII= JSON object instead of the availability line.
 =schema_version= is 1 and =kind= is =check-submit=.
 =exit= repeats the process status.
 =exit_semantic= is =ok=, =missing=, or =invalid=.

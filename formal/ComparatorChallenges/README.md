@@ -1,8 +1,8 @@
 # Comparator challenges
 
 `formal/ComparatorChallenges/Model.lean` is the shared vocabulary.
-Each challenge module imports its vocabulary and proves the statements that the comparator checks against the solution module.
-`formal/FuzzInputs.lean` and `formal/SyslogHost.lean` import the same vocabulary and prove those statements.
+Each challenge module imports its vocabulary and establishes the statements that the comparator checks against the solution module.
+`formal/FuzzInputs.lean` and `formal/SyslogHost.lean` import the same vocabulary and establish those statements.
 `EnvRuleLine`, `Explain`, `GuardLaunch`, `CheckConfig`, `ShellBook`, `CpuFlagsTail`, `BashNumber`, `CompareConfig`, `SiteCheck`, `FuzzSeeds`, `StatxWait` and `ChallengeDiscovery` each have a model of their own in `NAMEModel.lean`.
 `formal/NAME.lean` and the challenge `NAME.lean` both import that model.
 [Comparator](https://github.com/leanprover/comparator) checks that both modules state the same theorems.
@@ -61,7 +61,7 @@ lake env comparator ComparatorChallenges/Cgroup.json
 
 `formal/comparator_check.zig` uses its fallback when `comparator` is absent from `PATH`.
 The fallback exports each challenged theorem from the challenge module and from the solution module with `formal/ExportStatement.lean`.
-The export holds the theorem's type, the declarations that type uses, and the axioms its proof uses.
+The export records the theorem's type, the declarations that type uses, and the axioms its derivation uses.
 The fallback compares the two statements line by line and refuses any axiom outside the permitted list.
 The exports are written to `.zig-cache/comparator-fallback/`.
 

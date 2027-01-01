@@ -31,7 +31,7 @@ Use the guard's shell mode instead when you want a loaded module that has no bui
    eval "$(/usr/local/sbin/eessi-arch-guard --shell)"
    #+end_src
 
-   The binary needs no interpreter, so a Python a loaded module put first on =PATH= cannot change what runs.
+   The binary is standalone, so any Python placed on =PATH= by a loaded module has no effect.
    The guard's message goes to stderr, so the command substitution captures only the assignments.
 
 2. Start the job steps after that line, so that they inherit the corrected environment:
@@ -42,7 +42,7 @@ Use the guard's shell mode instead when you want a loaded module that has no bui
 
    The =eval= changes only the shell that runs it, so a step gets the corrected environment when this shell starts it after that line, and not with =srun --export=NONE=.
 
-3. To stop the job when the guard cannot load the modules for the node, use =--strict= and test its status instead:
+3. Use =--strict= and check its exit status to abort the job when reloading fails:
 
    #+begin_src bash
    if delta="$(/usr/local/sbin/eessi-arch-guard --strict --shell)"; then
@@ -54,7 +54,7 @@ Use the guard's shell mode instead when you want a loaded module that has no bui
 
    With =--strict=, the guard exits 78 after a failed reload, and the script exits with that status before the payload runs.
 
-4. For =--strict=, create a private workspace once, because the guard does not create one:
+4. Create a private workspace once for =--strict=; the guard expects an existing directory:
 
    #+begin_src bash
    mkdir -p -m 700 ~/.local/state/eessi-arch-guard
@@ -66,7 +66,7 @@ Use the guard's shell mode instead when you want a loaded module that has no bui
 ** Check that it worked
 
 =docs/examples/shell_demo.py= in the repository builds a small stack loaded for zen4 on a node it presents as zen2, runs =--shell=, and applies the output in =bash --noprofile --norc=.
-=$PREFIX= stands for its temporary directory.
+=$PREFIX= denotes its temporary directory.
 
 #+begin_src bash
 python3 docs/examples/shell_demo.py
@@ -92,8 +92,8 @@ x86_64/amd/zen2
 x86_64/amd/zen4->x86_64/amd/zen2
 #+end_example
 
-The lines after =--- eval ---= are =EESSI_SOFTWARE_SUBDIR= and =EESSI_ARCH_GUARD_RELOADED= in the shell after the =eval=: the node's target, and the change from the target the modules were loaded for.
-There is no =print= line, which belongs to the =TaskProlog= protocol.
+In this =--shell= demo from the temporary directory, the lines after =--- eval ---= show =EESSI_SOFTWARE_SUBDIR= and =EESSI_ARCH_GUARD_RELOADED= after the =eval=: the node's zen2 target and the change from zen4.
+No =print= line appears, since =print= belongs to the =TaskProlog= protocol.
 In your job, the same check is
 
 #+begin_src bash
@@ -104,7 +104,7 @@ after the =eval= line, and the second variable is unset when the modules already
 
 ** If it fails
 
-With =--strict= and no private workspace, on the same stack, the guard exits 78 and prints the marker of the failure.
+With =--strict= and no private workspace, the guard exits 78 on the same stack and prints the failure marker.
 =docs/examples/strict_workspace.py= shows it, and then checks that the reload runs once the workspace of step 4 exists:
 
 #+begin_src bash

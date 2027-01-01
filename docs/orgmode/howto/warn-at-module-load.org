@@ -6,7 +6,7 @@
 
 Warn, at an interactive =module load=, when the module file lives in a software subdirectory other than the one recorded for this node.
 The load still completes.
-A job that inherited its modules does not run this hook; the =TaskProlog= is what reloads that stack, as [[file:install-the-prolog.org][Install the prolog]] describes.
+A job that inherited its modules bypasses this hook; the =TaskProlog= reloads that stack, as [[file:install-the-prolog.org][Install the prolog]] describes.
 
 ** Before you start
 
@@ -18,7 +18,7 @@ A job that inherited its modules does not run this hook; the =TaskProlog= is wha
 
 ** Steps
 
-1. Point Lmod at the site package, or copy the file into the directory it already uses:
+1. Point Lmod at the site package, or copy =SitePackage.lua= into Lmod's existing package directory:
 
    #+begin_src bash
    export LMOD_PACKAGE_PATH=/opt/site/lmod
@@ -45,7 +45,7 @@ A job that inherited its modules does not run this hook; the =TaskProlog= is wha
 
 ** Compare the accelerator
 
-The hook does not compare accelerators unless a site asks.
+Accelerator comparison stays off unless a site enables it.
 Either of these turns the check on, and the environment wins when both are set:
 
 #+begin_src bash
@@ -61,7 +61,7 @@ warn_accel_mismatch = 1
 =0=, =false= and =off= leave the check off.
 An empty value is unset, so the configuration key applies, and with that unset too the check stays off.
 The site package reads the first of =/etc/eessi-arch-guard.conf= and =eessi-arch-guard.conf= beside =SitePackage.lua= that it can open, with the line grammar [[file:../reference/configuration.org][The configuration file]] describes.
-The guard does not use this key.
+The guard ignores this key.
 
 The node's accelerator is the line =eessi_archdetect.sh accelpath= prints.
 The script is =eessi_archdetect.sh= in =EESSI_INIT_PREFIX=, which is where the guard reads the accelerator.
@@ -71,14 +71,14 @@ A module file under =accel/nvidia/cc90= warns when that line is a different acce
 eessi-arch-guard: CUDA/12.6.0 is cc90 but this node is cc80
 #+end_example
 
-When one side is not an =accel/nvidia/cc= path, the warning names the accelerator subdirectories instead of the =cc= suffix.
-A module file with no accelerator segment does not run the script.
-A missing script, a failed script, or a line that is not an accelerator subdirectory does not warn.
+When either side lies outside =accel/nvidia/cc=, the warning names the accelerator subdirectories instead of the =cc= suffix.
+Module files lacking an accelerator segment skip running the script.
+A missing script, a failing script, or output outside the accelerator subdirectory format produces no warning.
 The load still completes.
 
-** What the hook does not do
+** Scope of the hook
 
-It does not purge or reload the stack, and it does not change =MODULEPATH= or any =EBROOT*= variable.
-Lmod runs the =load= hook when a module is loaded in this process.
-A batch job inherits the environment from submission, and that inheritance does not run the hook, so a task on another node still needs the =TaskProlog=.
+The hook only emits warnings and leaves the module stack, =MODULEPATH=, and =EBROOT*= variables unchanged.
+Lmod invokes the =load= hook only when a module loads in the current process.
+A batch job inherits its environment from submission without triggering the hook, so a task on another node still relies on the =TaskProlog=.
 To also log module loads to syslog for =eb-keep-logs=, enable opt-in usage tracking as [[file:track-module-usage.org][Track module usage]] describes.

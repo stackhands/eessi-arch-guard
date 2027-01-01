@@ -4,16 +4,16 @@
 
 * Check the client mount and the site module path
 
-See whether this node has the EESSI repository on a CVMFS mount, and whether the site's module directory comes before EESSI's on =MODULEPATH=.
-A directory that merely exists on the root disk is not the client mount.
+See whether this node mounts the EESSI repository through the CernVM File System (CVMFS), and whether the site's module directory precedes EESSI's on =MODULEPATH=.
+A plain directory on the root disk fails the client mount check.
 The site path in front is what =eval "$(eb-local env)"= arranges, so a module of the same name resolves to the site copy.
 This check changes nothing.
 It reads the mount table and =MODULEPATH= and prints the answer.
 
 ** Before you start
 
-- The EESSI client on this node, as [[file:install-the-prolog.org][Install the prolog]] expects of a compute node.
-- A shell in which EESSI and the site tree are loaded, so =EESSI_SOFTWARE_PATH= and =EESSI_SITE_SOFTWARE_PATH= are set.
+- The EESSI client is installed on this node, as [[file:install-the-prolog.org][Install the prolog]] expects.
+- A shell has EESSI and the site tree loaded, setting =EESSI_SOFTWARE_PATH= and =EESSI_SITE_SOFTWARE_PATH=.
   [[https://www.eessi.io/docs/training-events/2025/tutorial-best-practices-cvmfs-hpc/eessi/using-eessi/][Using EESSI]] is the init that prepends the architecture-specific =modules/all=.
 - The =eessi-arch-guard= binary, as [[file:install-the-prolog.org][Install the prolog]] puts it on the node.
 
@@ -31,7 +31,7 @@ It reads the mount table and =MODULEPATH= and prints the answer.
    =--repo= defaults to =EESSI_CVMFS_REPO=, or =/cvmfs/software.eessi.io=.
    The mount table is =/proc/self/mountinfo= (overridden by =--mountinfo=).
    =MODULEPATH= comes from the environment (overridden by =--modulepath=).
-   With no =--site= or =--eessi=, the command reads =EESSI_SITE_SOFTWARE_PATH= and =EESSI_SOFTWARE_PATH= and appends =/modules/all= when a value does not already end with that suffix.
+   With no =--site= or =--eessi=, the command reads =EESSI_SITE_SOFTWARE_PATH= and =EESSI_SOFTWARE_PATH= and appends =/modules/all= unless that suffix is already present.
    In the shell, an unset =EESSI_SITE_SOFTWARE_PATH= in ="$EESSI_SITE_SOFTWARE_PATH/modules/all"= still expands to =/modules/all=, and the check runs against that placeholder unless the variables are set.
    Optional =--require-input= exits 2 instead of treating =/modules/all= alone as a real path.
    When both checks pass, the exit status is 0 and the lines start with =ok=.
@@ -55,10 +55,10 @@ It reads the mount table and =MODULEPATH= and prints the answer.
 |---|---|---|
 | =eessi-arch-guard: --check-mount needs --site and --eessi= | Neither flag was given and the two install variables are unset (exit 2). | Pass the two =modules/all= directories, or load EESSI and the site tree first. |
 | =eessi-arch-guard: --require-input: install paths are missing= | =--require-input= and a path is =/modules/all= alone from an unset variable in the command above. | Set both install variables, or pass explicit =--site= and =--eessi= (exit 2). |
-| =FAIL REPO is not on a cvmfs mount= | The path is absent from the mount table, or the mount that holds it is not CVMFS: its type does not name cvmfs, and it is not a =fuse= mount whose source is =cvmfs2=. | Mount the EESSI client repository. A directory on the root disk does not count. |
-| =FAIL site modules PATH are not on MODULEPATH= | The site directory is not an entry. | Prepend it, which the site install's module does. |
+| =FAIL REPO is not on a cvmfs mount= | The path is absent from the mount table, or its backing mount has neither a cvmfs filesystem type nor a =fuse= type with source =cvmfs2=. | Mount the EESSI client repository; a plain root-disk directory fails this check. |
+| =FAIL site modules PATH are not on MODULEPATH= | The site directory is missing from =MODULEPATH=. | Prepend it, which the site install's module does. |
 | =FAIL site modules PATH are behind= the EESSI directory | The site entry comes later. | Prepend the site directory so it is the earlier entry. |
-| =eessi-arch-guard: cannot read PATH: ...= | The mount table cannot be opened. | Pass =--mountinfo= with a copy of the table, or run where =/proc= is mounted. |
+| =eessi-arch-guard: cannot read PATH: ...= | Opening the mount table failed. | Pass =--mountinfo= with a copy of the table, or run where =/proc= is mounted. |
 
 ** Related
 

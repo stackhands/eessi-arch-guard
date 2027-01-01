@@ -4,7 +4,7 @@
 
 * Use the guard without changing the site TaskProlog
 
-Use this when your jobs run on more than one CPU type and the site has not installed the guard as its =TaskProlog=, which you cannot change.
+Use this when your jobs run on more than one CPU type and the site =TaskProlog= lacks the guard and stays outside your control.
 Slurm runs a second task prolog for each job step that asks for one, after the site's, and the guard can be that prolog for your own jobs.
 
 ** Before you start
@@ -38,7 +38,7 @@ Slurm runs a second task prolog for each job step that asks for one, after the s
    srun -p cpu -w node017 ./a.out
    #+end_src
 
-4. In a batch script, add this line at the top as well, because =sbatch= has no task prolog and =SLURM_TASK_PROLOG= covers only =srun= steps:
+4. Add this line at the top of a batch script as well; =sbatch= has no task prolog and =SLURM_TASK_PROLOG= covers only =srun= steps:
 
    #+begin_src bash
    eval "$("$HOME/bin/eessi-arch-guard" --shell)"
@@ -56,9 +56,9 @@ srun -p cpu -w node017 -n 1 printenv EESSI_SOFTWARE_SUBDIR EESSI_ARCH_GUARD_RELO
 #+end_src
 
 The first line names the node's target, and the second records the change, from the target of the node where you loaded the modules to the node's.
-On a Slurm 26.05.5 cluster with EESSI 2026.06 and =GSL/2.8-GCC-15.2.0= loaded on a zen2 login node, tasks on a zen4 node got these targets:
+Tasks on a zen4 node received these targets on a Slurm 26.05.5 cluster with EESSI 2026.06 and =GSL/2.8-GCC-15.2.0= loaded on a zen2 login node:
 
-| How the task started                         | =EESSI_SOFTWARE_SUBDIR= in the task | GSL tree |
+| How the task started                         | =EESSI_SOFTWARE_SUBDIR= in the task | =GSL= tree |
 |----------------------------------------------+-------------------------------------+----------|
 | =srun= on zen4, no guard                     | =x86_64/amd/zen2=                   | zen2     |
 | =srun= on zen4, with =SLURM_TASK_PROLOG=     | =x86_64/amd/zen4=                   | zen4     |

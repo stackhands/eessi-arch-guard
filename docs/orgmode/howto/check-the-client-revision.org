@@ -4,15 +4,13 @@
 
 * Check the client revision
 
-See which CVMFS catalog revision this node has, and fail only when you name a revision it must have reached.
-Publishing a repository does not by itself update a client.
-The client keeps the revision it mounted until it refreshes.
-This reads text.
-It does not remount, and it does not change a repository.
+See which CernVM File System (CVMFS) catalog revision this node has, and fail only when you name a revision it must have reached.
+Publishing a repository leaves existing clients on the revision they mounted until each client refreshes.
+This command only reads text; it leaves mounts and repositories untouched.
 
 ** Before you start
 
-- A file that holds the output of =cvmfs_config stat REPO=, or the same lines saved from the client.
+- A file containing the output of =cvmfs_config stat REPO=, or the same lines saved from the client.
   Both forms the client prints are read.
   Plain =cvmfs_config stat= prints a row of column names and a row of values, and the revision is the value under =REVISION=.
   =cvmfs_config stat -v= prints one line for each fact, and the revision is the first line whose label ends in =Revision=, such as =File Catalog Revision: 34648 (expires in 3 minutes)=.
@@ -42,8 +40,7 @@ It does not remount, and it does not change a repository.
    #+end_src
 
    Without =--repo= or =--stat= it prints an error and exits 2.
-   Refresh the client, then check again.
-   The command does not refresh it.
+   Refresh the client externally, then run the check again.
 
 ** If it fails
 
@@ -51,7 +48,7 @@ It does not remount, and it does not change a repository.
 |---|---|---|
 | =eessi-arch-guard: no revision in the stat output= | The file has no =REVISION= column and no line whose label ends in =Revision=. | Point =--stat= at the output of =cvmfs_config stat=. |
 | =behind revision N is older than M= | The client catalog is older than =--min=. | Refresh the client and take a new stat file. |
-| =eessi-arch-guard: cannot read PATH: ...= | The stat file is missing. | Write it first. The command does not run =cvmfs_config= itself. |
+| =eessi-arch-guard: cannot read PATH: ...= | The stat file is missing. | Write it first; the command reads an existing file instead of running =cvmfs_config=. |
 | =eessi-arch-guard: --min must be zero or more= | =--min= was negative. | Pass the revision you published, which is zero or more. |
 
 ** Related

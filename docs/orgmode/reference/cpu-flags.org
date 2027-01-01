@@ -18,7 +18,7 @@ graniterapids_d novalake pantherlake sapphirerapids sierraforest tremont
 
 - They are the GCC =-march= targets whose instruction set includes =PTA_WAITPKG= in =gcc/config/i386/i386.h=: those of GCC 15.2.0, and =novalake= from GCC 16.
 - The flags are those of the =flags= lines of =/proc/cpuinfo=, or of =EESSI_PROC_CPUINFO=, limited to the processors the task may run on; a flag counts only when every one of them has it.
-  When the file cannot be read, no processor has the flag.
+  Unreadable files yield an empty flag set.
   The read keeps at most 16 MiB.
   A flags line that ends at or before that limit is kept.
   A line cut by that limit is left out.
@@ -28,14 +28,14 @@ graniterapids_d novalake pantherlake sapphirerapids sierraforest tremont
 
 GCC's =-march= for a target uses more flags than its specification line asks for.
 A CPU that lacks one of the others still gets that target, =waitpkg= aside.
-The lists name each target's flags under GCC 15.2.0 by their =/proc/cpuinfo= names; where those differ from GCC's, =pni= is SSE3, =abm= is LZCNT, =bmi1= is BMI, =pclmulqdq= is PCLMUL, =rdrand= is RDRND, =3dnowprefetch= is PREFETCHW and =sha_ni= is SHA.
-=avx512vbmi= and =avx512ifma= have no underscore.
+The lists name each target's flags under GCC 15.2.0 by their =/proc/cpuinfo= names; where those differ from GCC's, =pni= is =SSE3=, =abm= is =LZCNT=, =bmi1= is =BMI=, =pclmulqdq= is =PCLMUL=, =rdrand= is =RDRND=, =3dnowprefetch= is =PREFETCHW=, and =sha_ni= is =SHA=.
+=avx512vbmi= and =avx512ifma= omit the =_= separator.
 =PTA_64BIT=, =PTA_NO_SAHF= and =PTA_EVEX512= have no flag in =/proc/cpuinfo= and are left out, as is =avx10_1=, which =graniterapids= gains after GCC 15.2.0.
 
 - =icelake= is compared with =-march=icelake-server=.
 - =graniterapids= has no specification line of its own: =eessi_archdetect.sh= turns a =sapphirerapids= match into =graniterapids= for a CPU of family 6, model 173 or 174, so the flags checked are those of =sapphirerapids=.
 - =graniterapids-d= has no specification line; its one flag beyond =graniterapids= is =amx_complex=.
-- =alderlake=, =tremont=, =sierraforest=, =grandridge=, =arrowlake=, =arrowlake-s=, =clearwaterforest=, =pantherlake=, =diamondrapids= and =novalake= have no specification line, and =eessi_archdetect.sh= does not choose them from flags.
+- =alderlake=, =tremont=, =sierraforest=, =grandridge=, =arrowlake=, =arrowlake-s=, =clearwaterforest=, =pantherlake=, =diamondrapids= and =novalake= have no specification line, so =eessi_archdetect.sh= never selects them from flags.
   When a candidate names one of them, the guard checks =waitpkg= and none of its other flags.
 
 | Target            | =-march=          | Specification flags                                                         | Other flags of the =-march=                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |

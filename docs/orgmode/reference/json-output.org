@@ -9,7 +9,7 @@ Opt-in =--json= on a normal decision run prints one line of JSON on stdout with 
 Warnings, the reload message with =--shell=, and verbose detail stay on stderr as without the option.
 The binary prints the document the schema files describe.
 
-** JSON Schema files
+** JSON schema files
 
 Draft 2020-12 schemas live beside this page:
 
@@ -28,9 +28,9 @@ Draft 2020-12 schemas live beside this page:
 ** Exit codes with =--json= on stdout
 
 Invalid arguments are not accepted: unknown flags are skipped, as without JSON.
-=--help=, =--version= and =--restore= run before the decision and do not honour =--json=.
+=--help=, =--version= and =--restore= run before the decision and ignore =--json=.
 
-When a chained prolog exits non-zero, stdout holds its prolog output only; no decision JSON is written.
+When a chained prolog exits non-zero, stdout contains only its prolog output; no decision JSON is written.
 
 | Situation | JSON on stdout | Exit | =exit_semantic= in JSON when printed |
 |-----------+----------------+------+--------------------------------------|
@@ -38,24 +38,24 @@ When a chained prolog exits non-zero, stdout holds its prolog output only; no de
 | =--check-submit --json= | Yes, one line | =0=, =1= (missing modules), or =2= (invalid input or tool error) | =ok=, =missing=, or =invalid= |
 | =--check-mount --json= | Yes, one line | =0=, =1= (mount or module order), or =2= (usage or read error) | =ok=, =failed=, or =invalid= |
 | =--check-revision --json= | Yes, one line | =0=, =1= (older than =--min=), or =2= (usage or read error) | =ok=, =behind=, or =invalid= |
-| =--explain --json= | Yes, one line | =0=, or =78= with =--strict= on =failed= | — |
+| =--explain --json= | Yes, one line | =0=, or =78= with =--strict= on =failed= | none |
 | =--compare-config --json= | Yes, one line | =0= (the decisions agree), =1= (a field differs), or =2= (usage or read error) | =ok=, =differs=, or =invalid= |
-| A =SIGTERM= during =--compare-config --json= | No | =2= | — |
+| A =SIGTERM= during =--compare-config --json= | No | =2= | none |
 | =--check-config --json= | Yes, one line | =0= (no line reported), =1= (a line reported), or =2= (read error) | =ok=, =findings=, or =invalid= |
 | A time limit or a =SIGTERM= during =--check-config --json= | No | =2= | not printed |
-| Chained prolog failed | No | Chained status =N= | — |
-| =--restore= could not answer | Helper JSON (not a decision document) | =1= | — |
-| =-h=, =--version= | Usage or version text | =0= | — |
+| Chained prolog failed | No | Chained status =N= | none |
+| =--restore= could not answer | Helper JSON (not a decision document) | =1= | none |
+| =-h=, =--version= | Usage or version text | =0= | none |
 
 The =exit= field in the decision document is the status the process returns.
-With =--strict=, a failed decision and an unexpected exception that interrupts the decision both yield =78= and =strict-failure=; every other successful path through the decision returns =0= and =ok=.
+With =--strict=, both a failed decision and an unexpected exception yield =78= and =strict-failure=; every other successful path through the decision returns =0= and =ok=.
 
 =reload_needed= is =true= when the decision kind is =reloaded= or =failed= (a reload was required for this node), and =false= for =skip= and =noop=.
 
 ** Check-submit
 
 =--check-submit --json= prints one line on stdout instead of the text summary.
-The document uses the same =schema_version= 1 and the same =json.dumps= rules (=sort_keys=, ASCII, one trailing newline) as a decision document.
+The document uses the same =schema_version= 1 and the same =json.dumps= rules (=sort_keys=, =ASCII=, one trailing newline) as a decision document.
 =kind= is =check-submit=.
 =partition=, =constraint=, and =target= are strings or null.
 =loaded= is the number of application modules compared, or null when the check stops before that count exists.
@@ -111,10 +111,10 @@ An absent value is null.
 An environment variable the decision removes is the string =unset=.
 The comparison reads the stored change, so a rule that sets a variable to =unset= differs from a rule that removes it.
 =exit= is the process status, and =exit_semantic= is =ok=, =differs=, or =invalid=.
-=message= is null when =diffs= carries the result.
+=message= is null when =diffs= carries the outcome.
 On a usage or read error, =message= is the sentence from stderr without the =eessi-arch-guard:= prefix.
 That error stays on stderr.
-A symbolic link is refused, and so is a path that is not a regular file.
+Symlinks and non-regular files are refused.
 An empty =diffs= array with exit 0 means the decisions agree.
 
 ** Check-config
@@ -139,7 +139,7 @@ The line names the recorded target, the detected target, the recorded accelerato
 An empty target is null.
 =schema_version= is 1 and =kind= is =explain=.
 The process exits 0, or 78 when =--strict= is set and the decision is =failed=, and that line is still printed.
-=--shell=, =--dry-run= and =--check-submit= do not change that line.
+That line stays unchanged when =--shell=, =--dry-run=, or =--check-submit= accompanies =--explain=.
 
 ** See also
 

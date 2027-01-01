@@ -9,11 +9,10 @@ The task guard and the pre-submit check answer different questions.
 The =TaskProlog= runs after Slurm has placed a task on a node.
 It can inspect that node and, when enabled, reload an inherited EESSI environment for the node's architecture.
 Submission itself has no task prolog.
-A job can therefore carry a login-shell module list toward a partition whose architecture tree does not contain every module.
+A job can therefore carry a module list from the login shell toward a partition whose tree for that architecture lacks one or more modules.
 
-=--check-submit= runs before =sbatch= and answers: “does the site map's intended target contain every loaded application module?”
-It uses the partition and optional constraint as intent.
-It does not probe the login node and mistake that node for the future target.
+=--check-submit= runs before =sbatch= and answers: "does the intended target in the site map contain every loaded module?"
+It uses the partition and optional constraint as intent, rather than probing the login node and mistaking that host for the future compute target.
 
 The two responsibilities stay separate for three reasons:
 
@@ -26,7 +25,7 @@ The two responsibilities stay separate for three reasons:
    The wrapper passes the same selectors to the check and to =sbatch=, but only Slurm accepts or places the job.
 
 The site map is deliberately root-owned configuration.
-When checking by scheduler selector, users choose among the selectors the site publishes rather than guessing a partition's mapping; when a site has no map or a caller knows the target path explicitly, =--target TARGET= checks that target directly without reading the site configuration.
-Requiring partition and constraint mappings to agree makes ambiguous intent an input error instead of silently choosing one.
+Users checking by scheduler selector pick from the selectors the site publishes instead of guessing a partition mapping. When a site has no map or a caller already knows the target path, =--target TARGET= checks that path directly without reading the site configuration.
+Partition and constraint mappings must agree, so ambiguous intent becomes an input error instead of an arbitrary fallback.
 
-See [[file:../howto/check-before-submit.org][Check loaded modules before submitting]] for the workflow and [[file:../reference/check-submit.org][Check-submit inputs and statuses]] for the exact contract.
+The workflow is in [[file:../howto/check-before-submit.org][Check loaded modules before submitting]], and the CLI specification is in [[file:../reference/check-submit.org][Check-submit inputs and statuses]].

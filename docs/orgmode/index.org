@@ -1,8 +1,8 @@
-#+TITLE: eessi-arch-guard
+#+TITLE: EESSI architecture guard
 #+OPTIONS: toc:nil todo:nil num:nil author:nil title:nil
 #+STARTUP: content
 
-* eessi-arch-guard
+* EESSI architecture guard
 
 #+begin_export rst
 .. raw:: html
@@ -18,7 +18,7 @@
      <p class="sh-hero-tagline">Detect when a Slurm task inherited an EESSI module stack loaded on another CPU or GPU generation, reload the exact modules for the compute node before <code>execve</code>, and catch missing target modules before submission.</p>
      <div class="sh-hero-pills">
        <span>Static Zig binary</span>
-       <span>3.5 ms cold · 0.17 ms warm</span>
+       <span>3.5 ms cold / 0.17 ms warm</span>
        <span>Slurm TaskProlog</span>
        <span>Pre-submit --check-submit</span>
        <span>Lmod usage tracking</span>
@@ -27,8 +27,8 @@
    </div>
 #+end_export
 
-eessi-arch-guard is a static Zig binary that acts as a Slurm =TaskProlog= and pre-submit validator for EESSI module stacks.
-When a task lands on a compute node whose CPU microarchitecture or GPU differs from the node where =module load EESSI= ran, the guard reloads the loaded modules for the compute node and prints the environment delta for =slurmstepd= to apply.
+eessi-arch-guard is a static Zig binary for Slurm =TaskProlog= and pre-submit validation of EESSI module stacks.
+When a task starts on a compute node whose CPU microarchitecture or GPU differs from the node where =module load EESSI= ran, the guard reloads the loaded modules for the compute node and prints the environment delta for =slurmstepd= to apply.
 When the target already matches, the guard exits in =0.17 ms= (warm step cache) or =3.5 ms= (cold).
 
 #+begin_src bash
@@ -60,7 +60,7 @@ Read [[file:explanation/vs-stock-eessi.org][Why eessi-arch-guard over stock EESS
 | Install the static binary as Slurm =TaskProlog= or user prolog | [[file:howto/install-the-prolog.org][Install the prolog]], [[file:howto/use-as-a-user-task-prolog.org][User TaskProlog]] |
 | Check loaded modules before submitting to another partition | [[file:howto/check-before-submit.org][Check before submit]] |
 | Record Lmod usage for =eb-keep-logs= and =eb-stack= | [[file:howto/track-module-usage.org][Track module usage]] |
-| Inspect CVMFS mount/revision health or diagnose a reload failure | [[file:howto/check-the-client-mount.org][Check client mount]], [[file:howto/read-a-failure.org][Read a failure]] |
+| Inspect CernVM File System (CVMFS) mount/revision health or diagnose a reload failure | [[file:howto/check-the-client-mount.org][Check client mount]], [[file:howto/read-a-failure.org][Read a failure]] |
 | Look up CLI flags, config keys, CPU flags, JSON output, or Zig/Python APIs | [[file:reference/cli.org][CLI]], [[file:reference/configuration.org][Configuration]], [[file:reference/api.org][API]] |
 
 ** Documentation map
@@ -102,7 +102,7 @@ These pages follow Diátaxis: tutorials for learning, how-to guides for specific
 
 ** How eessi-arch-guard fits in stackhands
 
-- [[site:eb-local:index][eb-local]] invokes =eessi-arch-guard --shell= inside =eb-local env= and surfaces the selected target in =eb-local doctor=.
+- [[site:eb-local:index][eb-local]] invokes =eessi-arch-guard --shell= inside =eb-local env= and reports the selected target in =eb-local doctor=.
 - [[https://eb-stack.rgoswami.me/][eb-stack]] provides =eb-stack stack arch= for =--check-submit=.
 - [[site:eb-keep-logs:index][eb-keep-logs]] aggregates Lmod =ModuleUsageTracking= records into active software lists via =usage --active=.
 - [[site:zig-common:index][zig-common]] provides the zero-libc Linux syscalls, descriptor-checked state files, and process deadlines.
