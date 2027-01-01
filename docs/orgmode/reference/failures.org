@@ -17,13 +17,13 @@ What eessi-arch-guard reports in each case: the marker it sets in the task's env
 | The node's CPU and accelerator targets are the loaded ones                                       | unchanged                 | Nothing. With =EESSI_ACCELERATOR_TARGET_OVERRIDE= set, only the CPU is compared.                                         |
 | The modules were loaded again                                                                    | removed                   | The reload's changes, =EESSI_ARCH_GUARD_RELOADED=WAS->NOW=, and the reload message.                                      |
 | No CPU candidate has a software directory                                                        | =WAS->no-software-dir=    | Its message; nothing with =EESSI_ARCH_GUARD_MISSING=ignore=.                                                             |
-| =eessi_archdetect.sh= cannot be run, fails for the CPU, or prints something that is not a target | =WAS->archdetect-failed=  | Its message.                                                                                                             |
-| A name in =LOADEDMODULES= is not a valid module name                                             | =WAS->unsafe-module-name= | Its message.                                                                                                             |
+| =eessi_archdetect.sh= fails to start, exits non-zero for CPU detection, or prints a non-target string | =WAS->archdetect-failed=  | Its message.                                                                                                             |
+| A name in =LOADEDMODULES= fails module-name validation                                           | =WAS->unsafe-module-name= | Its message.                                                                                                             |
 | =LOADEDMODULES= is empty, or has no single =EESSI/VERSION= entry                                 | =WAS->restore-failed=     | Its message.                                                                                                             |
-| =LMOD_CMD= is not an executable                                                                  | =WAS->lmod-unavailable=   | Its message.                                                                                                             |
-| The reload could not run, or Lmod's result is not the node's target                              | =WAS->restore-failed=     | Its message, with the cause.                                                                                             |
-| A module does not load for the node's target                                                     | =WAS->NOW=                | Its message, with the modules that did not load.                                                                         |
-| A changed variable cannot be carried                                                             | =WAS->unsafe-environment= | Its message.                                                                                                             |
+| =LMOD_CMD= lacks executable permissions or is absent                                             | =WAS->lmod-unavailable=   | Its message.                                                                                                             |
+| The reload failed to run, or Lmod selected a different target                                    | =WAS->restore-failed=     | Its message, with the cause.                                                                                             |
+| A module fails to load for the node's target                                                     | =WAS->NOW=                | Its message, with the modules that did not load.                                                                         |
+| A changed variable violates output-mode encoding                                                 | =WAS->unsafe-environment= | Its message.                                                                                                             |
 | The time limit passed                                                                            | =SUBDIR->timeout=         | Its message. The command the decision was waiting for is killed.                                                         |
 | =SIGTERM= arrived during the decision                                                            | =SUBDIR->terminated=      | Its message, after the same kill.                                                                                        |
 | An unexpected exception                                                                          | unchanged                 | A skip line.                                                                                                             |
@@ -31,7 +31,7 @@ What eessi-arch-guard reports in each case: the marker it sets in the task's env
 
 - =WAS= and =NOW= are the target the modules were loaded for and the node's target, each =EESSI_SOFTWARE_SUBDIR= alone, or =CPU ACCEL= or =CPU no accel= when the accelerators differ.
   =SUBDIR= is =EESSI_SOFTWARE_SUBDIR= alone.
-  A side that is empty or holds a line break reads =unrecognized=.
+  A side that is empty or contains a line break reads =unrecognized=.
 - A failure changes nothing else in the environment.
 - The exit status is 0 in every case, and 78 with =--strict= for a failure, a time limit, a =SIGTERM=, an unexpected exception and a call that did not return.
 - With =--compare-config=, a call that has not returned 5 seconds after the time limit writes nothing and exits 2.
@@ -65,7 +65,7 @@ It is one line of at most 500 characters, without control characters.
 
 - =CANDIDATES= are the candidates =eessi_archdetect.sh= printed, separated by spaces.
 - =NAMES= are the modules that did not load, separated by spaces, followed by =(stopped after 32)= when the guard stopped at 32 of a longer list.
-  =module load failed= stands in for them when Lmod failed without naming one.
+  =module load failed= replaces the list when Lmod failed without naming one.
 
 =REASON= is one of:
 
@@ -80,7 +80,7 @@ It is one line of at most 500 characters, without control characters.
 
 - =restore workspace unavailable: EESSI_ARCH_GUARD_WORKDIR is not an existing private owned directory=
 - =restore workspace unavailable: strict mode needs an existing private job or state workspace=
-- =restore workspace unavailable: ERROR=, when its private directory cannot be created
+- =restore workspace unavailable: ERROR=, when creating its private directory fails
 - =could not start restore helper: ERROR=
 - the helper's error on stderr, or =restore helper failed= when it wrote none
 - =restore helper returned invalid output=, =restore helper returned no environment=

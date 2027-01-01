@@ -12,7 +12,7 @@ These lines name the release:
 - The tutorial: the line "Checked with".
 
 The tests on `main` have passed on both architectures.
-The tests with a real Lmod and those with a configuration of root have run, and a skipped test counts as a failed one.
+Real-Lmod tests and root-config tests have run, with any skipped test counting as a failure.
 
 ## What the release has
 

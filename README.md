@@ -5,16 +5,16 @@
   </picture>
 </p>
 
-# eessi-arch-guard
+# The eessi-arch-guard prolog
 
 eessi-arch-guard is a Slurm TaskProlog that reloads an EESSI module stack when the task runs on a CPU or GPU other than the target recorded at `module load`. The EESSI module chooses that target once. Lmod keeps the recorded `MODULEPATH` and the `EBROOT*` paths until the stack is purged and loaded again. The prolog does that purge and load on the compute node, before `execve`, and prints the environment delta for `slurmstepd` to apply.
 
-## When you need it, and when you do not
+## When to install the guard
 
-You do not need it if your jobs load EESSI themselves: `sbatch --export=NONE`, or a batch script that loads the module, runs archdetect on the compute node.
+Skip the guard when jobs load EESSI themselves: `sbatch --export=NONE`, or a batch script that loads the module, runs archdetect on the compute node.
 You need it where a task inherits a stack loaded on another node type: `srun` from a login shell that loaded EESSI, and `sbatch --export=ALL`.
 In a batch script, `module reload` at the top is enough for the batch step and the `srun` steps it starts: on a zen4 node, a job from a zen2 login node with `EESSI/2026.06` and `GSL/2.8-GCC-15.2.0` loaded went from `x86_64/amd/zen2` to `x86_64/amd/zen4` on `module reload`, because the EESSI module runs archdetect again.
-The guard is for what no script covers: `srun ./a.out` from a login shell or an `salloc` shell that loaded EESSI, and batch scripts whose authors do not know to reload.
+The guard is for what no script covers: `srun ./a.out` from a login shell or an `salloc` shell that loaded EESSI, and batch scripts written without an explicit reload.
 
 Measured on a Slurm 26.05.5 cluster with EESSI 2026.06 and `GSL/2.8-GCC-15.2.0` loaded on a zen2 login node, run on a zen4 node ([the how-to](docs/orgmode/howto/use-as-a-user-task-prolog.org) has all four cases):
 
@@ -40,7 +40,7 @@ pixi run -e docs docbld
 
 The HTML is written to `docs/build/html`. `docs/orgmode/contributing.org` says how to write a page.
 
-Release archives include bash and zsh completion files plus a man page, kept in `share/completions` and `share/man`; `tests/test_cli_assets.py` checks that they name every option of `--help`. There is no fish completion.
+Release archives include bash and zsh completion files in `share/completions` and a man page in `share/man`; `tests/test_cli_assets.py` checks that they name every option of `--help`. Fish completions are omitted.
 
 ## Install the prolog
 
@@ -62,14 +62,14 @@ To build it, run `zig build -Drelease=true` with Zig 0.17.1; the binary is `zig-
 
 The release also has wheels for x86_64 and aarch64 Linux (glibc 2.17 or newer): `cp39-abi3` for every CPython from 3.9 with the GIL, and `cp314t` for the free-threaded build, which installs no abi3 wheel. `pip` picks the one that fits. `pip install eessi_arch_guard-*.whl` installs a package that carries the same binary: the `eessi-arch-guard` console script and `python3 -m eessi_arch_guard` start it with the arguments they were given, replacing the Python process through `eessi_arch_guard._launch`, a small C extension that calls `execv(2)`. The extension uses only the stable ABI on a GIL CPython and declares free-threading support on the others. The launcher looks for the bundled binary, then for an executable `eessi-arch-guard` on `PATH`, and otherwise exits 127 with a message. Point `TaskProlog` at the binary, not at the console script: the prolog then starts no interpreter. The worked install, the config file, and the failure messages are in `docs/`.
 
-Optional site tools ship in `share/`, each with a how-to:
+Optional site tools live in `share/`, each with a how-to:
 
-- The Lmod `SitePackage.lua` hooks warn at module load, track module usage and hide toolchain modules: [Warn at module load](docs/orgmode/howto/warn-at-module-load.org).
+- `SitePackage.lua` provides Lmod hooks that warn at module load, track module usage, and omit toolchain modules from default listings: [Warn at module load](docs/orgmode/howto/warn-at-module-load.org).
 - `eessi-arch-guard --check-mount` checks that the site module tree precedes the EESSI tree and that the repository sits on a cvmfs mount: [Check the client mount](docs/orgmode/howto/check-the-client-mount.org).
   `share/sitepath.py` takes the same options and runs it.
   It reads `EESSI_CVMFS_REPO`, `EESSI_SITE_SOFTWARE_PATH`, `EESSI_SOFTWARE_PATH` and `MODULEPATH` when the matching option is absent.
   With `--json`, the same check prints one JSON line instead of the text report.
-- `eessi-arch-guard --check-revision --stat FILE [--min N]` reads the CVMFS client revision from `cvmfs_config stat` output, the `REVISION` column of the plain form or the `Revision` line of `stat -v`, and compares it with a minimum: [Check the client revision](docs/orgmode/howto/check-the-client-revision.org).
+- `eessi-arch-guard --check-revision --stat FILE [--min N]` reads the CernVM-FS (`CVMFS`) client revision from `cvmfs_config stat` output, the `REVISION` column of the plain form or the `Revision` line of `stat -v`, and compares it with a minimum: [Check the client revision](docs/orgmode/howto/check-the-client-revision.org).
   `share/cvmfsrev.py` takes the same options and runs it.
   With `--json`, the same check prints one JSON line instead of `revision N`.
 - `eessi-arch-guard --compare-config FILE` evaluates the guard decision under the configuration in use and under `FILE`.
@@ -117,21 +117,21 @@ With `--json`, that explanation is one line with `kind` `explain` and `schema_ve
 The trees EESSI-extend installs into count too: `EESSI_USER_INSTALL`, `EESSI_PROJECT_INSTALL`, and `HOME/eessi` when neither of those is set, each at `versions/EESSI_VERSION/software/OS/TARGET/modules/all`.
 With `--json`, that check prints one object with `schema_version` 1 instead of the text summary.
 `--json` prints one line of JSON with the decision summary on stdout instead of prolog or shell lines on a normal run; with `--dry-run`, it emits the same decision fields plus the diagnostic keys; with `--explain`, it emits the explanation; with `--check-submit`, it emits the check document; with `--check-mount` and `--check-revision`, it emits that check's document instead of the text report.
-With `--compare-config`, that line is the comparison document.
-With `--check-config`, that line is the document of findings.
+Under `--compare-config`, that line reports the comparison document.
+Under `--check-config`, it reports the findings document.
 `--chain PATH` runs an existing task prolog first.
 `--timeout SEC` bounds the decision.
-`--syslog TARGET` (or config `syslog`, or `EESSI_ARCH_GUARD_SYSLOG` when the config names no target) emits structured RFC 5424 or native `systemd-journald` events (`journald`, `syslog`, `unix:///path`, `journal+unix:///path`, `udp://host:port`, `tcp://host:port`) with stable `MSGID` values (`EESSI_ARCH_RELOAD` on reload, `EESSI_ARCH_FAIL` on failure, and `EESSI_ARCH_SKIP` / `EESSI_ARCH_NOOP` when `EESSI_ARCH_GUARD_SYSLOG_ALL=1` or config `syslog_all = 1`).
-RFC 5424 messages use `[archGuard@<PEN> ...]` structured data (`DEFAULT_SYSLOG_PEN` / `32473`, the IANA RFC 5398 / RFC 5424 section 6.3.2 documentation placeholder until `EESSI_ARCH_GUARD_SYSLOG_PEN` or config `syslog_pen` sets a site or project PEN); native journald records emit `MESSAGE`, `PRIORITY`, `SYSLOG_IDENTIFIER`, `SYSLOG_FACILITY`, `MSGID`, `ARCH_GUARD_KIND`, `ARCH_GUARD_CACHED`, `ARCH_GUARD_STRICT`, `ARCH_GUARD_WAS`, `ARCH_GUARD_NOW`, `ARCH_GUARD_CAUSE`, `SLURM_JOB_ID`, `SLURM_STEP_ID`, and `SLURM_LOCALID`.
+`--syslog TARGET` emits structured Request for Comments (RFC) 5424 or native `systemd-journald` events (`journald`, `syslog`, `unix:///path`, `journal+unix:///path`, `udp://host:port`, `tcp://host:port`), falling back to config `syslog` and then `EESSI_ARCH_GUARD_SYSLOG` when the config names no target. Each event carries a stable `MSGID` (`EESSI_ARCH_RELOAD` on reload, `EESSI_ARCH_FAIL` on failure, and `EESSI_ARCH_SKIP` / `EESSI_ARCH_NOOP` when `EESSI_ARCH_GUARD_SYSLOG_ALL=1` or config `syslog_all = 1`).
+RFC 5424 messages use `[archGuard@<PEN> ...]` structured data (`DEFAULT_SYSLOG_PEN` / `32473`, the Internet Assigned Numbers Authority (IANA) RFC 5398 and RFC 5424 section 6.3.2 documentation placeholder until `EESSI_ARCH_GUARD_SYSLOG_PEN` or config `syslog_pen` sets a site or project Private Enterprise Number (PEN)); native journald records emit `MESSAGE`, `PRIORITY`, `SYSLOG_IDENTIFIER`, `SYSLOG_FACILITY`, `MSGID`, `ARCH_GUARD_KIND`, `ARCH_GUARD_CACHED`, `ARCH_GUARD_STRICT`, `ARCH_GUARD_WAS`, `ARCH_GUARD_NOW`, `ARCH_GUARD_CAUSE`, `SLURM_JOB_ID`, `SLURM_STEP_ID`, and `SLURM_LOCALID`.
 `--restore` is the helper the prolog execs.
 `-h` and `--help` print the usage text.
 `--version` prints the version.
 
-The prolog compares `EESSI_SOFTWARE_SUBDIR` and `EESSI_ACCEL_SUBDIR` with `eessi_archdetect.sh`, walking `<EESSI_PREFIX>/software/<EESSI_OS_TYPE>/<candidate>/software`. It may set `EESSI_SOFTWARE_SUBDIR_OVERRIDE` and drop a stale `EESSI_ARCHDETECT_OPTIONS`. Opt-out and pins: `EESSI_ARCH_GUARD=0`, `EESSI_ARCHDETECT_OPTIONS_OVERRIDE`, `EESSI_ACCELERATOR_TARGET_OVERRIDE`. Loud results set `EESSI_ARCH_GUARD_FAILED`. `EESSI_ARCH_GUARD_MISSING=ignore` restores silence when no software directory exists. `EESSI_ARCH_GUARD_VERBOSE=1` writes skip reasons to stderr; Slurm discards a TaskProlog's stderr, so read them by running the guard by hand inside a task. `EESSI_ARCH_GUARD_RELOADED` is `was->now`. The cache sits under `TMPDIR` if that directory exists, otherwise `/tmp`, and is opened with `O_NOFOLLOW`. The cache file and its `.lock` stay there after the job. The cache key includes `LOADEDMODULES`, `MODULEPATH`, `EESSI_INIT_PREFIX`, `EESSI_PROC_CPUINFO`, `PATH`, the task's allowed processors, and `CUDA_VISIBLE_DEVICES`, `ROCR_VISIBLE_DEVICES`, `GPU_DEVICE_ORDINAL`, `SLURM_STEP_GPUS`, and `SLURM_GPUS_ON_NODE` when those are set. `LMOD_CMD` is the module command the helper execs. `SLURM_CPU_BIND_LIST` and `SLURM_CPU_BIND` name the processors the task will run on, as a mask, a CPU list, or a `cpu[0-3]` hostlist; together with the cpuset and the affinity mask they limit the cpuinfo archdetect sees. `SLURM_JOB_ID`, `SLURM_STEP_ID`, and `SLURM_LOCALID` (local task 0) scope the cache and the `print` line. The helper process is the binary started again with `--restore`, with `PATH`, `HOME`, `LANG`, `LC_ALL`, `TMPDIR`, and `EESSI_ARCH_GUARD_WORKDIR` in its environment.
+The prolog compares `EESSI_SOFTWARE_SUBDIR` and `EESSI_ACCEL_SUBDIR` with `eessi_archdetect.sh`, walking `<EESSI_PREFIX>/software/<EESSI_OS_TYPE>/<candidate>/software`. It may set `EESSI_SOFTWARE_SUBDIR_OVERRIDE` and drop a stale `EESSI_ARCHDETECT_OPTIONS`. Opt-out and pins: `EESSI_ARCH_GUARD=0`, `EESSI_ARCHDETECT_OPTIONS_OVERRIDE`, `EESSI_ACCELERATOR_TARGET_OVERRIDE`. Loud results set `EESSI_ARCH_GUARD_FAILED`. `EESSI_ARCH_GUARD_MISSING=ignore` restores silence when no software directory exists. `EESSI_ARCH_GUARD_VERBOSE=1` writes skip reasons to stderr; Slurm discards a TaskProlog's stderr, so read them by running the guard by hand inside a task. `EESSI_ARCH_GUARD_RELOADED` is `was->now`. Cache files sit under `TMPDIR` if that directory exists, otherwise `/tmp`, and open with `O_NOFOLLOW`. Both the cache file and its `.lock` stay there after the job. Its lookup key includes `LOADEDMODULES`, `MODULEPATH`, `EESSI_INIT_PREFIX`, `EESSI_PROC_CPUINFO`, `PATH`, the task's allowed processors, and `CUDA_VISIBLE_DEVICES`, `ROCR_VISIBLE_DEVICES`, `GPU_DEVICE_ORDINAL`, `SLURM_STEP_GPUS`, and `SLURM_GPUS_ON_NODE` when those are set. `LMOD_CMD` is the module command the helper execs. `SLURM_CPU_BIND_LIST` and `SLURM_CPU_BIND` name the processors the task will run on, as a mask, a CPU list, or a `cpu[0-3]` hostlist; together with the cpuset and the affinity mask they limit the cpuinfo archdetect sees. `SLURM_JOB_ID`, `SLURM_STEP_ID`, and `SLURM_LOCALID` (local task 0) scope the cache and the `print` line. The helper process is the binary started again with `--restore`, with `PATH`, `HOME`, `LANG`, `LC_ALL`, `TMPDIR`, and `EESSI_ARCH_GUARD_WORKDIR` in its environment.
 
 Without `--strict` the decision cache is in a private `TMPDIR`, else a private `XDG_RUNTIME_DIR`, else `TMPDIR` as it is, else `/tmp`; the guard never removes it. Strict restores and caches use an existing private directory owned by the caller: `EESSI_ARCH_GUARD_WORKDIR`, then `TMPDIR`, then `XDG_STATE_HOME/eessi-arch-guard` (or `HOME/.local/state/eessi-arch-guard`). The base must exist and is never created or widened by the guard. Strict mode has no shared temporary-directory fallback.
 
-Outside strict mode the cache falls back to `/tmp`, which other users can write. The guard trusts a cache or lock file only when it is a regular file owned by the caller, with one link and no group or other permission bits, checked on the open descriptor; a FIFO at the name does not block it. A cached entry that changes `LD_*`, `SLURM_*`, `BASH_FUNC_*` or any other denylisted name is ignored and the decision is made again. During reload, `LD_LIBRARY_PATH` is updated for the new target while all other `LD_*` variables are dropped.
+Outside strict mode the cache falls back to `/tmp`, which other users can write. The guard trusts a cache or lock file only when it is a regular file owned by the caller, with one link and no group or other permission bits, checked on the open descriptor; opening with non-blocking flags prevents a named pipe at that path from stalling the guard. A cached entry that changes `LD_*`, `SLURM_*`, `BASH_FUNC_*` or any other denylisted name is ignored and the decision is made again. During reload, `LD_LIBRARY_PATH` is updated for the new target while all other `LD_*` variables are dropped.
 
 The helper never emits `SLURM_*`, `BASH_FUNC_*`, `TMPDIR`, `BASH_ENV`, or shell bookkeeping from the task environment. The full denylist is `_`, `SHLVL`, `PWD`, `OLDPWD`, `TMPDIR`, `BASH_ENV`, `ENV`, `SHELLOPTS`, `BASHOPTS`, `BASH_XTRACEFD`, `PS4`, `BASH_ARGC`, `BASH_ARGV`, `BASH_LINENO`, `BASH_SOURCE`, `BASH_VERSINFO`, `BASH_VERSION`, `DIRSTACK`, `EPOCHREALTIME`, `EPOCHSECONDS`, `FUNCNAME`, `GROUPS`, `HOSTNAME`, `HOSTTYPE`, `IFS`, `MACHTYPE`, `OPTERR`, `OPTIND`, `OSTYPE`, `PIPESTATUS`, `PPID`, plus any `BASH_FUNC_*` or `SLURM_*` name. `PS1`, `PS2`, `PS3`, and `PROMPT_COMMAND` are the exception: an unsafe new value is left unchanged. The restore asks Lmod for `python` output with `BASH_ENV`, `ENV`, `SHELLOPTS`, `BASHOPTS`, `BASH_XTRACEFD`, and `PS4` removed, and Zig applies the environment changes.
 
@@ -170,11 +170,11 @@ It needs `lean` from elan and `java`.
 `formal/lean-toolchain` pins `leanprover/lean4:v4.34.1`.
 elan reads that pin from `formal/`.
 The first Lean run needs the network to install that toolchain.
-CI does not include `zig build formal`.
+CI omits `zig build formal`.
 
 A test that pins a whole output compares it with a file under `tests/golden/`; `RECORD=1` rewrites those files from the binary, and the diff is the review. Tests that put a root-owned configuration file beside the binary call `sudo` and need passwordless `sudo`. [COMPAT.md](COMPAT.md) records the differences from the Python guard of releases before 0.4, for sites that move off it.
 
-Copyright (c) eessi-arch-guard developers
+Copyright eessi-arch-guard developers
 
 ## Lesson
 
@@ -189,13 +189,13 @@ eessi-arch-guard is one of the [stackhands](https://github.com/stackhands) tools
 
 | Tool | Job | Docs |
 |---|---|---|
-| [eb-stack](https://github.com/stackhands/eb-stack) | Turn conda-forge, Spack, PyPI, CRAN and Cargo recipes into easyconfigs; solve, shard and plan an EasyBuild build list | [docs](https://eb-stack.rgoswami.me/) |
+| [eb-stack](https://github.com/stackhands/eb-stack) | Turn conda-forge, Spack, PyPI, `CRAN` and Cargo recipes into easyconfigs; solve, shard and plan an EasyBuild build list | [docs](https://eb-stack.rgoswami.me/) |
 | [eb-staged-rebuild](https://github.com/stackhands/eb-staged-rebuild) | Rebuild an installation beside the live one and swap it in, for a stack outside CernVM-FS that jobs read during the rebuild | [docs](https://stackhands.github.io/eb-staged-rebuild/) |
 | **eessi-arch-guard** | Reload EESSI and apply hardware-keyed [[env]] rules in a Slurm task that inherited a stack loaded for another CPU or GPU, as srun from a login shell does | [docs](https://stackhands.github.io/eessi-arch-guard/) |
-| [eb-local](https://github.com/stackhands/eb-local) | Build on EESSI-extend inside a Slurm job's node-local disk, compile with RPATH, list/uninstall per CPU target, and export/promote/import signed relocatable module closures | [docs](https://stackhands.github.io/eb-local/) |
+| [eb-local](https://github.com/stackhands/eb-local) | Build on EESSI-extend inside a Slurm job's node-local disk, compile with run-path (RPATH), list/uninstall per CPU target, and export/promote/import signed relocatable module closures | [docs](https://stackhands.github.io/eb-local/) |
 | [eb-keep-logs](https://github.com/stackhands/eb-keep-logs) | Keep a failed EasyBuild command's own output, which --tmp-logdir does not; rotate a pipeline's log tree | [docs](https://stackhands.github.io/eb-keep-logs/) |
 | [eb-pipeline](https://github.com/stackhands/eb-pipeline) | Drive a site's EasyBuild builds and signed closure publication from one site file, through eb-stack, eb-local, eb-staged-rebuild and eb-keep-logs | [docs](https://stackhands.github.io/eb-pipeline/) |
 | [rfc9162](https://github.com/stackhands/rfc9162) | Append-only Merkle logs hashed as RFC 9162, with tiled storage and signed checkpoints | [docs](https://stackhands.github.io/rfc9162/) |
-| [zig-common](https://github.com/stackhands/zig-common) | The shared Zig library under the Zig tools: system calls, checked files, ELF/relocation/swap primitives, and child processes | [docs](https://stackhands.github.io/zig-common/) |
+| [zig-common](https://github.com/stackhands/zig-common) | The shared Zig library under the Zig tools: system calls, checked files, Executable and Linkable Format (ELF)/relocation/swap primitives, and child processes | [docs](https://stackhands.github.io/zig-common/) |
 | [easybuild-workflow-template](https://github.com/stackhands/easybuild-workflow-template) | Content-addressed Snakemake workflow template for reproducible EasyBuild user prefixes and closure exports on EESSI | [docs](https://stackhands.github.io/easybuild-workflow-template/) |
 <!-- stackhands:end -->

@@ -7,7 +7,7 @@
 By the end of this tutorial you will have watched eessi-arch-guard find a module environment that was loaded for another CPU, load it again for the CPU it runs on, and stay silent once the two agree.
 You will also have seen what it does when a module has no build for that CPU.
 Everything runs on one Linux machine, as an ordinary user, from a checkout of the repository.
-A small stand-in for the European Environment for Scientific Software Installations (EESSI), the one the repository's tests use, takes the place of the real software stack, so you need no cluster, no Slurm and no EESSI.
+The repository's test stand-in replaces the European Environment for Scientific Software Installations (EESSI) stack here, so you need no cluster, no Slurm, and no EESSI installation.
 
 ** What you will need
 
@@ -23,7 +23,7 @@ A small stand-in for the European Environment for Scientific Software Installati
 
 ** Get the guard
 
-Clone the repository and use the current release branch or tag:
+Clone the repository and switch to the =main= branch or a tagged release:
 
 #+begin_src bash
 git clone https://github.com/stackhands/eessi-arch-guard.git
@@ -47,7 +47,7 @@ The example scripts run =zig-out/bin/eessi-arch-guard=, or the file named by =TO
 ** Run it on a stack loaded for another CPU
 
 =docs/examples/walkthrough.py= sets up the stand-in and runs the guard the way Slurm runs a task prolog: with no arguments, and with the environment the task would start with.
-The stand-in holds software for two CPU types, =x86_64/amd/zen4= and =x86_64/amd/zen2=.
+The stand-in provides software for two CPU types, =x86_64/amd/zen4= and =x86_64/amd/zen2=.
 The environment has the =EESSI= module and =R/4.4.2= loaded for zen4, as =module load= leaves them on a zen4 login node.
 The stand-in for EESSI's CPU detection says that this machine is a zen2:
 
@@ -75,7 +75,7 @@ print eessi-arch-guard: reloaded modules for x86_64/amd/zen2 (loaded for x86_64/
 (empty)
 #+end_example
 
-=$PREFIX= stands for the stand-in's directory, which the script creates under =docs/examples/_work=.
+=$PREFIX= denotes the stand-in's directory, which the script creates under =docs/examples/_work=.
 The lines under =--- stdout ---= are what the guard printed, and they are written for Slurm:
 
 - The =print= line is a message.
@@ -107,7 +107,7 @@ exit: 0
 
 The modules are now loaded for the CPU the guard detects, and when the two agree it prints nothing.
 
-** Watch a reload that cannot be made
+** Watch a failed reload
 
 Run the guard on a stand-in where =R/4.4.2= exists only for zen4, again on a zen2:
 

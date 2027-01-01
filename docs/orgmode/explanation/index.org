@@ -5,7 +5,7 @@
 * Explanation
 
 These pages explain the design, target-selection rules, and performance trade-offs behind eessi-arch-guard.
-Start with [[file:vs-stock-eessi.org][Why eessi-arch-guard over stock EESSI and Slurm]] to see the measured failure modes and latency numbers.
+Read [[file:vs-stock-eessi.org][Why eessi-arch-guard over stock EESSI and Slurm]] for failure modes and latency numbers.
 
 #+begin_export rst
 .. toctree::

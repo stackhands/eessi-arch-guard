@@ -7,12 +7,12 @@
 Record every interactive =module load= to syslog under the =ModuleUsageTracking= tag in the format =eb-keep-logs= parses.
 Nothing is logged until a site turns tracking on.
 When enabled, the =load= hook records each load when =mode()= is ="load"=, and Lmod's =ExitHookA= flushes the buffered records on exit via =luaposix= syslog, or via =logger -t ModuleUsageTracking -p local0.info= when =luaposix= has no syslog binding.
-The CPU and accelerator warnings in [[file:warn-at-module-load.org][Warn at module load]] stay as they are. Turning tracking on does not turn the accelerator check on.
+The CPU and accelerator warnings in [[file:warn-at-module-load.org][Warn at module load]] stay unchanged; enabling tracking leaves the accelerator check off.
 
 ** Before you start
 
-- Lmod, and =LMOD_PACKAGE_PATH= pointing at a directory that holds =SitePackage.lua=, as [[file:warn-at-module-load.org][Warn at module load]] sets up.
-- A syslog daemon or journal collector receiving =local0.info= messages, if you want the records stored on disk.
+- Lmod with =LMOD_PACKAGE_PATH= pointing to the directory containing =SitePackage.lua=, as [[file:warn-at-module-load.org][Warn at module load]] describes.
+- A syslog daemon or journal collector receiving =local0.info= messages to store the records on disk.
 
 ** What is logged by default
 
@@ -38,7 +38,7 @@ Installing =SitePackage.lua= leaves existing module loads unchanged.
 
    The site package reads the first of =/etc/eessi-arch-guard.conf= and =eessi-arch-guard.conf= beside =SitePackage.lua= that it can open.
    The line grammar is the one [[file:../reference/configuration.org][The configuration file]] describes.
-   The guard itself does not use this key, and the hook does not apply the guard's ownership checks.
+   The guard itself ignores this key, and the hook skips the guard's ownership checks.
 
 2. Load a module in Lmod.
    On exit, each loaded module produces one =ModuleUsageTracking= syslog message of this form:

@@ -18,7 +18,7 @@ Every change adds a news fragment, =changelog.d/+SLUG.TYPE.md=, with a short slu
 | =doc=     | Docs                         |
 | =misc=    | Misc                         |
 
-A fragment is one paragraph in the present tense that names the commands, options and files it is about in backticks, as the entries in the [[file:changelog.org][changelog]] do.
+A fragment is one paragraph in the present tense listing the commands, options, and files it covers in backticks, matching the entries in the [[file:changelog.org][changelog]].
 With [[https://towncrier.readthedocs.io][towncrier]] installed, =towncrier build --draft --version 0.2.1= shows the release notes the fragments make.
 The release commit gathers them into =CHANGELOG.md=; [[https://github.com/stackhands/eessi-arch-guard/blob/main/RELEASING.md][RELEASING.md]] has the rest of a release.
 
@@ -41,7 +41,7 @@ zig build formal -Dtla2tools=/path/to/tla2tools.jar
 
 The tests import =eessi_arch_guard= from =src/=, and the package needs its C extension =_launch=: =python3 setup.py build_ext --inplace= compiles it into =src/eessi_arch_guard/=.
 Run it again for each Python you test with, and after a change to =_launch.c=.
-On a free-threaded Python it builds a plain extension; on any other it builds against the limited API.
+Free-threaded Python builds get a plain extension, while standard GIL builds use the limited API.
 =docs/examples/check_install.sh= builds a wheel for =$PYTHON=, installs it, and runs the entry points; =tools/check_wheel.py --local= checks it, accepting the =linux_ARCH= platform tag of a wheel built outside a manylinux image.
 
 =zig build test= runs the unit tests of the binary.
@@ -64,7 +64,7 @@ It needs =lean= from elan and =java=.
 =formal/lean-toolchain= pins =leanprover/lean4:v4.34.1=.
 elan reads that pin from =formal/=.
 The first Lean run needs the network to install that toolchain.
-CI does not include =zig build formal=.
+CI omits =zig build formal=.
 =formal/COVERAGE.md= names the Zig function each model covers.
 A deliberate difference from the Python guard of releases before 0.4 has its row in =COMPAT.md=, which [[file:reference/compatibility.org][Compatibility]] shows.
 
@@ -78,7 +78,7 @@ pixi run -e docs docbld
 #+end_src
 
 The site is in =docs/build/html/=; open =docs/build/html/index.html=.
-The build fails on any Sphinx warning, any cross-reference that does not resolve, any internal link or anchor that does not exist, and, outside the changelog, any name of a real site's machines or paths.
+The build fails on any Sphinx warning, any unresolved cross-reference, any missing internal link or anchor, and, outside the changelog, any name of a real site's machines or paths.
 It also fails when =docs/export.el= writes the code or verbatim text of a test page as a different literal, such as =\*.log= for =*.log=.
 The first build needs the network, to fetch the other stackhands sites' inventories; later builds reuse them for 30 days.
 
@@ -92,7 +92,7 @@ pixi run -e docs linkcheck
 
 ** Where things are
 
-| Path                        | What it holds                                      |
+| Path                        | Contents                                           |
 |-----------------------------+----------------------------------------------------|
 | =docs/orgmode/=             | the pages, in Org: edit these                      |
 | =docs/export.el=            | the Org to reStructuredText export                 |
@@ -110,6 +110,6 @@ A page belongs to exactly one quadrant: a tutorial teaches by doing, a how-to gu
 Start from the skeleton for its quadrant in =docs-kit/skeletons/= of [[https://github.com/stackhands/.github][stackhands/.github]], add it to the =toctree= of the quadrant's =index.org=, and follow =docs-kit/STYLE.md= there.
 Examples use the neutral example site (=example.org=, =/opt/site=, =/home/alice=), never a real one.
 
-API documentation is written in the code, and the first sentence of each comment is the summary shown in lists.
+Reference API documentation lives in the code alongside those pages, and the first sentence of each comment becomes the summary shown in lists.
 In Zig it is a =///= comment above each =pub= declaration and a =//!= comment at the top of each file.
 In Python it is the docstring of each public module, class and function.

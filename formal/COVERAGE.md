@@ -35,13 +35,12 @@ Each broken Lean file must say that its claim is false.
 Each broken Temporal Logic of Actions config must name the invariant it violates.
 
 `formal/EnvRuleLine.lean` covers `applyEnvRules` in `zig/main.zig` and `render` in `zig/envmap.zig`.
-A prolog export of 4094 bytes, newline included, is kept.
-A prolog export of 4095 bytes is left out.
+A 4094-byte prolog export (newline included) stays in the output, whereas a 4095-byte export is omitted.
 An unset line uses the same two bounds.
 An earlier published length stays when a later length is left out.
 The Temporal Logic of Actions model `formal/EnvRuleLine.tla` covers the same two functions.
 
-Max stands for the Slurm 17.11 read of 4094 bytes.
+Max represents the Slurm 17.11 read of 4094 bytes.
 `formal/EnvRuleLine.cfg` sets Max to 4.
 The queue is the lengths 1, Max, and Max + 1.
 Lean uses 4094 itself.
@@ -50,23 +49,13 @@ A length equal to the limit is kept.
 The same step runs Lean in `formal/`, so `formal/lean-toolchain` selects Lean 4.34.1.
 One `lean --version` run finishes before any Lean file is checked.
 
-`formal/EnvRuleLine-broken-exact.cfg` sets `RefuseAtLimit = TRUE`.
-A length equal to Max is left out.
-The model checker reports a violation of `ExactKept`.
-`OverSkipped` and `EarlierStays` hold on that run.
-The published queue is the length 1.
+Broken configs for `formal/EnvRuleLine.tla`:
 
-`formal/EnvRuleLine-broken-over.cfg` sets `AcceptOver = TRUE`.
-The length Max + 1 is published.
-The model checker reports a violation of `OverSkipped`.
-`ExactKept` and `EarlierStays` hold on that run.
-The published queue is 1, Max, and Max + 1.
-
-`formal/EnvRuleLine-broken-earlier.cfg` sets `DropEarlier = TRUE`.
-The length Max + 1 clears the earlier length 1 and is not itself published.
-The model checker reports a violation of `EarlierStays`.
-`ExactKept` and `OverSkipped` hold on that run.
-The published queue is Max.
+| Config | Flag | Behaviour | Violated invariant | Published queue |
+|---|---|---|---|---|
+| `formal/EnvRuleLine-broken-exact.cfg` | `RefuseAtLimit = TRUE` | Length `Max` is left out | `ExactKept` (`OverSkipped`, `EarlierStays` hold) | `1` |
+| `formal/EnvRuleLine-broken-over.cfg` | `AcceptOver = TRUE` | Length `Max + 1` is published | `OverSkipped` (`ExactKept`, `EarlierStays` hold) | `1, Max, Max + 1` |
+| `formal/EnvRuleLine-broken-earlier.cfg` | `DropEarlier = TRUE` | Length `Max + 1` clears `1` and skips itself | `EarlierStays` (`ExactKept`, `OverSkipped` hold) | `Max` |
 
 `formal/broken/ExactKept.lean` claims the 4094-byte export is refused.
 Lean rejects that claim.
@@ -80,7 +69,7 @@ Lean rejects that claim.
 Lean rejects that claim.
 The `formal` build step requires each broken variant to fail on its intended property.
 
-`formal/CpuFlagsTail.lean` covers `readCpuFlags` in `zig/guard.zig`.
+Under that same `formal` step, `formal/CpuFlagsTail.lean` covers `readCpuFlags` in `zig/guard.zig`.
 The read keeps at most 16777216 bytes, which is 16 MiB.
 A file no longer than that cap keeps every flags line, including a last line with no newline.
 A read that goes past the cap drops the bytes after the last newline.
@@ -88,7 +77,7 @@ A flags line that ends on a newline at the cap is kept.
 Past the cap, a flags line cut before its newline is left out.
 The Temporal Logic of Actions model `formal/CpuFlagsTail.tla` covers the same function.
 
-Max stands for the 16 MiB cap.
+Max represents the 16 MiB cap.
 `formal/CpuFlagsTail.cfg` sets Max to 4.
 The cut file is one byte longer than Max, and its second flags line is the truncated tail.
 The exact file is Max bytes and its last line has no newline.
@@ -140,7 +129,7 @@ A later set wins, an unset removes, and an untouched name stays.
 `formal/broken/ArchdetectDirect.lean`, `formal/broken/ArchdetectPlain.lean`, `formal/broken/LmodPython.lean`, `formal/broken/LaterSetWins.lean`, `formal/broken/UnsetRemoves.lean` and `formal/broken/UntouchedStays.lean` each keep one of those theorems and mutate the model.
 `lean` must reject each of them.
 The Temporal Logic of Actions model `formal/GuardLaunch.tla` covers the order of those launches.
-`executable` is TRUE or FALSE, so both branches of `runArchdetect` are in the model.
+`executable` is `TRUE` or `FALSE`, so both branches of `runArchdetect` are in the model.
 `ExecutableArchdetectIsDirect` requires an executable archdetect to run directly.
 `PlainArchdetectGoesToBash` requires a file this user may not execute to be handed to `bash`.
 `LmodIsPython` requires Lmod to be asked for `python` output.
@@ -151,13 +140,13 @@ The safe config finds 8 distinct states.
 `formal/GuardLaunch-broken-arch.cfg` sets `BashForExecutable = TRUE`.
 An executable archdetect is handed to `bash`.
 The model checker reports a violation of `ExecutableArchdetectIsDirect`.
-`executable` is TRUE and `archMode` is `bash` at phase `archdetect`.
+`executable` is `TRUE` and `archMode` is `bash` at phase `archdetect`.
 `PlainArchdetectGoesToBash`, `LmodIsPython` and `NoApplyScript` hold on that run.
 
 `formal/GuardLaunch-broken-plain.cfg` sets `DirectForPlain = TRUE`.
 A file this user may not execute is executed as itself.
 The model checker reports a violation of `PlainArchdetectGoesToBash`.
-`executable` is FALSE and `archMode` is `direct` at phase `archdetect`.
+`executable` is `FALSE` and `archMode` is `direct` at phase `archdetect`.
 `ExecutableArchdetectIsDirect`, `LmodIsPython` and `NoApplyScript` hold on that run.
 
 `formal/GuardLaunch-broken-lmod.cfg` sets `BashLmod = TRUE`.
@@ -169,93 +158,53 @@ The model checker reports a violation of `LmodIsPython`.
 `formal/GuardLaunch-broken-apply.cfg` sets `ApplyScript = TRUE`.
 The helper writes an apply script.
 The model checker reports a violation of `NoApplyScript`.
-`applied` is TRUE at phase `purge`.
+`applied` is `TRUE` at phase `purge`.
 `ExecutableArchdetectIsDirect`, `PlainArchdetectGoesToBash` and `LmodIsPython` hold on that run.
 
-The Lean 4 file `formal/ShellBook.lean` covers the SHLVL and PWD bookkeeping of `applyLmod`, `adjustLevel` and `namesWorkingDirectory` in `zig/guard.zig`.
+The Lean 4 file `formal/ShellBook.lean` covers the `SHLVL` and `PWD` bookkeeping of `applyLmod`, `adjustLevel` and `namesWorkingDirectory` in `zig/guard.zig`.
 `adjust` takes the low 32 bits of the level, adds +1 at startup and -1 at exec with 32-bit wrap, maps a negative sum to 0, and maps a sum of 1000 or more to 1.
 An untouched level returns, a startup level of 1000 or more ends at 0, a sourced level drops by one, and a cleared level ends at 0.
 A sourced level of 1001 ends at 1, a sourced level of 2147483648 ends at 1, and a sourced level of 2147483649 ends at 0.
-An untouched logical PWD that names the working directory stays.
-An untouched PWD that does not name the working directory becomes the working directory.
-A set PWD stays and a cleared PWD is absent, whether or not the old PWD names the working directory.
+An untouched logical `PWD` pointing to the working directory stays.
+An untouched `PWD` pointing elsewhere becomes the working directory.
+A set `PWD` stays and a cleared `PWD` is absent, whether or not the old `PWD` points to the working directory.
 `formal/broken/UntouchedLevel.lean`, `formal/broken/HighLevel.lean`, `formal/broken/SourcedLevel.lean`, `formal/broken/ClearedLevel.lean`, `formal/broken/Fragment1001.lean`, `formal/broken/FragmentHighBit.lean`, `formal/broken/FragmentPastHighBit.lean`, `formal/broken/UntouchedPwd.lean`, `formal/broken/LogicalPwd.lean`, `formal/broken/SetPwd.lean` and `formal/broken/ClearedPwd.lean` each keep one of those theorems and mutate the model.
 `formal/broken/Fragment1001.lean` drops the ceiling on exec, so a sourced level of 1001 ends at 1000.
 `formal/broken/FragmentHighBit.lean` and `formal/broken/FragmentPastHighBit.lean` add the delta without the 32-bit wrap.
-`formal/broken/LogicalPwd.lean` replaces an untouched logical PWD with the working directory.
+`formal/broken/LogicalPwd.lean` replaces an untouched logical `PWD` with the working directory.
 `lean` must reject each of them.
 The Temporal Logic of Actions model `formal/ShellBook.tla` covers the order of that bookkeeping.
 `Adjust` is the same shell-level adjustment.
 `UntouchedLevelReturns` requires startup and the exec decrement for a level the fragment leaves alone.
 `SourcedLevelDrops` requires the exec decrement after the fragment sets the level.
 `HighLevelResets` requires a fragment level of 1001 and a fragment level of 2147483648 to end at 1.
-`SetPwdStays` requires a PWD the fragment sets to survive, whether or not the old PWD names the working directory.
-`ClearedPwdAbsent` requires a PWD the fragment clears to stay absent, whether or not the old PWD names the working directory.
-`PwdBecomesCwd` requires an untouched PWD that does not name the working directory to become the working directory.
-`PwdBecomesCwd` also requires an untouched logical PWD that names the working directory to stay.
+`SetPwdStays` requires a `PWD` the fragment sets to survive, whether or not the old `PWD` points to the working directory.
+`ClearedPwdAbsent` requires a `PWD` the fragment clears to stay absent, whether or not the old `PWD` points to the working directory.
+`PwdBecomesCwd` requires an untouched `PWD` pointing elsewhere to become the working directory.
+`PwdBecomesCwd` also requires an untouched logical `PWD` pointing to the working directory to stay.
 `formal/ShellBook.cfg` assigns the values `applyLmod` uses.
 The safe config finds 50 distinct states.
 
-`formal/ShellBook-broken-untouched.cfg` sets `WrongUntouched = TRUE`.
-Startup leaves the level alone.
-The model checker reports a violation of `UntouchedLevelReturns`.
-Scenario `untouched` finishes at phase `done` with `shlvl` 4.
-The other five invariants hold on that run.
+Broken configs for `formal/ShellBook.tla` (in each run the remaining five invariants hold):
 
-`formal/ShellBook-broken-sourced.cfg` sets `WrongSourced = TRUE`.
-Exec leaves a sourced level alone.
-The model checker reports a violation of `SourcedLevelDrops`.
-Scenario `sourced` finishes at phase `done` with `shlvl` 7.
-The other five invariants hold on that run.
-
-`formal/ShellBook-broken-cap.cfg` sets `WrongCap = TRUE`.
-A sum of 1000 or more stays.
-The model checker reports a violation of `HighLevelResets`.
-Scenario `capped` finishes at phase `done` with `shlvl` 1000.
-The other five invariants hold on that run.
-
-`formal/ShellBook-broken-pwd.cfg` sets `WrongPwd = TRUE`.
-A PWD the fragment sets becomes the working directory.
-The model checker reports a violation of `SetPwdStays`.
-Scenario `pwd_set` finishes at phase `done` with `pwd` `cwd`.
-The other five invariants hold on that run.
-
-`formal/ShellBook-broken-clear.cfg` sets `WrongCleared = TRUE`.
-A PWD the fragment clears becomes the working directory.
-The model checker reports a violation of `ClearedPwdAbsent`.
-Scenario `pwd_clear` finishes at phase `done` with `pwd` `cwd`.
-The other five invariants hold on that run.
-
-`formal/ShellBook-broken-logical.cfg` sets `WrongLogical = TRUE`.
-An untouched logical PWD that names the working directory becomes the working directory.
-The model checker reports a violation of `PwdBecomesCwd`.
-Scenario `pwd_logical` finishes at phase `done` with `pwd` `cwd`.
-The other five invariants hold on that run.
-
-`formal/ShellBook-broken-cwd.cfg` sets `WrongCwd = TRUE`.
-An untouched PWD that does not name the working directory stays.
-The model checker reports a violation of `PwdBecomesCwd`.
-Scenario `pwd_cwd` finishes at phase `done` with `pwd` `old`.
-The other five invariants hold on that run.
-
-`formal/ShellBook-broken-named-set.cfg` sets `WrongNamedSet = TRUE`.
-A PWD the fragment sets becomes the logical PWD when the old PWD names the working directory.
-The model checker reports a violation of `SetPwdStays`.
-Scenario `pwd_set_named` finishes at phase `done` with `pwd` `logical`.
-The other five invariants hold on that run.
-
-`formal/ShellBook-broken-named-clear.cfg` sets `WrongNamedClear = TRUE`.
-A PWD the fragment clears becomes the logical PWD when the old PWD names the working directory.
-The model checker reports a violation of `ClearedPwdAbsent`.
-Scenario `pwd_clear_named` finishes at phase `done` with `pwd` `logical`.
-The other five invariants hold on that run.
+| Config | Flag | Behaviour | Violated invariant | Final state at `done` |
+|---|---|---|---|---|
+| `formal/ShellBook-broken-untouched.cfg` | `WrongUntouched = TRUE` | Startup leaves the level alone | `UntouchedLevelReturns` | `untouched`: `shlvl` 4 |
+| `formal/ShellBook-broken-sourced.cfg` | `WrongSourced = TRUE` | Exec leaves a sourced level alone | `SourcedLevelDrops` | `sourced`: `shlvl` 7 |
+| `formal/ShellBook-broken-cap.cfg` | `WrongCap = TRUE` | Sum of 1000 or more stays | `HighLevelResets` | `capped`: `shlvl` 1000 |
+| `formal/ShellBook-broken-pwd.cfg` | `WrongPwd = TRUE` | Fragment-set `PWD` becomes `cwd` | `SetPwdStays` | `pwd_set`: `pwd` `cwd` |
+| `formal/ShellBook-broken-clear.cfg` | `WrongCleared = TRUE` | Fragment-cleared `PWD` becomes `cwd` | `ClearedPwdAbsent` | `pwd_clear`: `pwd` `cwd` |
+| `formal/ShellBook-broken-logical.cfg` | `WrongLogical = TRUE` | Untouched logical `PWD` pointing to `cwd` becomes `cwd` | `PwdBecomesCwd` | `pwd_logical`: `pwd` `cwd` |
+| `formal/ShellBook-broken-cwd.cfg` | `WrongCwd = TRUE` | Untouched `PWD` pointing elsewhere stays `old` | `PwdBecomesCwd` | `pwd_cwd`: `pwd` `old` |
+| `formal/ShellBook-broken-named-set.cfg` | `WrongNamedSet = TRUE` | Fragment-set `PWD` becomes `logical` when old `PWD` points to `cwd` | `SetPwdStays` | `pwd_set_named`: `pwd` `logical` |
+| `formal/ShellBook-broken-named-clear.cfg` | `WrongNamedClear = TRUE` | Fragment-cleared `PWD` becomes `logical` when old `PWD` points to `cwd` | `ClearedPwdAbsent` | `pwd_clear_named`: `pwd` `logical` |
 
 `formal/Explain.lean` covers `explainAction`, `guardAction`, `explainExit` and `viewOf` in `zig/explain.zig`.
 The explained decision is the decision the guard reaches.
 `explained_decision_is_guard_decision_any` states that equality for any inputs.
-A differing target whose restore can be carried out is a reload.
+A differing target whose restore succeeds triggers a reload.
 A matching target is kept.
-A differing target whose restore cannot be carried out is kept.
+A differing target whose restore fails is kept.
 `strictStatus` models `explainExit` and is 78 when the decision failed and `--strict` is set.
 It is 0 for every other pair of those two inputs.
 `--explain` and `--dry-run` share that status.
@@ -356,8 +305,8 @@ The model checker must report a violation of `StoredEnvCompared`.
 `NoStateWrite`, `IdenticalNoDiff`, `NoFileIsUsage`, `MissingIsUsage`, `SymlinkRefused`, `NonRegularRefused` and `TerminatedIsUsage` hold on that run.
 `formal/StatxWait.lean` covers `recvFd`, `takeStatx`, `collectPipes`, `waitRanBound` and `runTermOnStat` in `tests/native_cases.zig`.
 `recv_blocks_when_idle` states that `recvmsg` with flags 0 blocks when nothing is queued, and that an idle poll skips the receive.
-`hung_listener_drops` states that HUP, ERR or NVAL without POLLIN skips the receive.
-`ready_receives` states that POLLIN is the receive, and that a queued `recvmsg` returns.
+`hung_listener_drops` states that `HUP`, `ERR`, or `NVAL` without `POLLIN` skips the receive.
+`ready_receives` states that `POLLIN` is the receive, and that a queued `recvmsg` returns.
 `wait_stays_in_bound` states that a collect wait of 18 seconds is capped at 15.
 `handoff_ends_without_fd` states that the listener-fd handoff is done at five seconds without an fd, and not done at four.
 `reap_ends_after_kill` states that a child still alive after the reap is collected at six seconds, and that an exited child is capped at five.
@@ -369,9 +318,9 @@ The model checker must report a violation of `StoredEnvCompared`.
 `missing_listener_is_already_killed` states that a collect past 15 seconds kills no live child when the listener is missing, and kills a live watched child.
 `formal/broken/RecvBlocks.lean` keeps `recv_blocks_when_idle` word for word and makes an idle receive return.
 Lean rejects that claim.
-`formal/broken/HungDrops.lean` keeps `hung_listener_drops` word for word and treats HUP as a receive.
+`formal/broken/HungDrops.lean` keeps `hung_listener_drops` word for word and treats `HUP` as a receive.
 Lean rejects that claim.
-`formal/broken/ReadyReceives.lean` keeps `ready_receives` word for word and skips a POLLIN receive.
+`formal/broken/ReadyReceives.lean` keeps `ready_receives` word for word and skips a `POLLIN` receive.
 Lean rejects that claim.
 `formal/broken/WaitBound.lean` keeps `wait_stays_in_bound` word for word and leaves the wait at the elapsed time.
 Lean rejects that claim.
@@ -401,7 +350,7 @@ The Temporal Logic of Actions specification `formal/StatxWait.tla` covers `recvF
 `UnmatchedStaysQuiet` requires an unmatched stat during `--compare-config` to send no signal.
 `HandoffBounded` requires the listener-fd handoff clock to stay within `Handoff`.
 `ReapBounded` requires the reap clock to stay within `Reap`.
-`HangDropsListener` requires a listener that reports HUP, ERR or NVAL without POLLIN to be dropped without a receive.
+`HangDropsListener` requires a listener that reports `HUP`, `ERR`, or `NVAL` without `POLLIN` to be dropped without a receive.
 `ClosedAfterSignal` requires the listener to be closed once the watched statx has sent SIGTERM.
 `formal/StatxWait.cfg` sets `Bound`, `Max`, `Handoff` and `Reap` to 2 and sets `RecvWhenIdle`, `IgnoreDeadline`, `SkipSignal`, `CompareAsSignal`, `PlainAsExit`, `SignalOther`, `IgnoreHandoff`, `IgnoreReap`, `ReadHangup`, `KeepAfterSignal` and `CorruptType` to `FALSE`.
 The model checker finds no error.
@@ -445,10 +394,7 @@ It also covers `confinedDir`, `cgroupCpusFrom` and `parseCpuSpec` in `zig/guard.
 A hex mask whose bits include `cpu_id_max` is refused by `parseCpuSpec`.
 A structured mask draw that leaves out a bit past `cpu_id_max` keeps the in-range bits.
 The oracle refuses the piece when either draw is even and at or past `cpu_id_max`.
-`formal/FuzzInputs.lean` covers `parseTimeout`, `parseArgs` and `parseConfigBytes` in `zig/main.zig`.
-It covers `parseTarget` and `parsePen` in `zig/syslog.zig`.
-It covers `compactJsonLine` and `pythonJsonCommas` in `zig/jsonline.zig`.
-It covers `fromEnvp` in `zig/envmap.zig`, `splitLines` in `zig/text.zig` and `lower` in `zig/pylower.zig`.
+`formal/FuzzInputs.lean` also covers `parseTimeout`, `parseArgs`, and `parseConfigBytes` in `zig/main.zig`, `parseTarget` and `parsePen` in `zig/syslog.zig`, `compactJsonLine` and `pythonJsonCommas` in `zig/jsonline.zig`, `fromEnvp` in `zig/envmap.zig`, `splitLines` in `zig/text.zig`, and `lower` in `zig/pylower.zig`.
 The shared model is `formal/ComparatorChallenges/Model.lean`.
 `formal/ComparatorChallenges/` states each of the 16 theorems in `formal/FuzzInputs.lean` as a challenge.
 Sixteen files in `formal/broken` each change that model and keep one theorem as it is.
@@ -461,7 +407,7 @@ Each of its 16 properties has a broken config that changes the modeled step and 
 `zig/fuzz_gate.zig` fails `zig build fuzz` when Zig 0.17.1 prints a fuzz crash and still exits 0.
 
 `formal/SyslogHost.lean` covers `splitHostPort` and `formatTarget` in `zig/syslog.zig`.
-`reversible_host` says `acceptHost` holds exactly when the host is not `both`.
+`reversible_host` states that `acceptHost` succeeds exactly when the host is not `both`.
 `both` is a host that contains `:` and `]`.
 `formatTarget` wraps a host that contains `:` in brackets, and the first `]` ends that host.
 `formal/ComparatorChallenges/SyslogHost.lean` states `reversible_host` as a challenge against `formal/SyslogHost.lean`.

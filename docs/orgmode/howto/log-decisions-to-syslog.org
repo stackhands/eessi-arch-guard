@@ -5,7 +5,7 @@
 * Log architecture decisions to syslog or journald
 
 Slurm discards the standard error output of a =TaskProlog=, so reload decisions and strict failures on compute nodes leave no record in system logs unless the guard emits them itself.
-Enabling =syslog= in =/etc/eessi-arch-guard.conf= sends structured RFC 5424 messages or native =systemd-journald= fields with a stable =MSGID= for every reload and failure, and optionally for skips and no-ops.
+Enabling =syslog= in =/etc/eessi-arch-guard.conf= sends structured Request for Comments (RFC) 5424 messages or native =systemd-journald= fields with a stable =MSGID= for every reload and failure, and optionally for skips and no-ops.
 
 ** Before you start
 
@@ -18,7 +18,7 @@ Enabling =syslog= in =/etc/eessi-arch-guard.conf= sends structured RFC 5424 mess
 | =syslog= | =/dev/log= | RFC 5424 over Unix datagram or stream |
 | =unix:///path/to/sock= | Explicit Unix socket | RFC 5424 over Unix datagram or stream |
 | =journal+unix:///path/to/sock= | Explicit Unix socket | Native =systemd-journald= datagram fields |
-| =udp://host:port= | UDP | RFC 5424 datagram |
+| =udp://host:port= | User Datagram Protocol (UDP) | RFC 5424 datagram |
 | =tcp://host:port= | TCP | RFC 5424 with RFC 6587 octet-counting |
 
 ** Configure the prolog
@@ -30,7 +30,7 @@ Enabling =syslog= in =/etc/eessi-arch-guard.conf= sends structured RFC 5424 mess
    #+end_src
 
    To forward reloads and failures directly to a central rsyslog collector over TCP instead, set =syslog = tcp://loghost.example.org:514=.
-   For RFC 5424 targets, set =syslog_pen= (or =EESSI_ARCH_GUARD_SYSLOG_PEN=) to your site or project IANA Private Enterprise Number; without it, =archGuard@32473= uses the IANA documentation PEN (RFC 5398 and RFC 5424 section 6.3.2) as a placeholder until a PEN is assigned.
+   For RFC 5424 targets, set =syslog_pen= (or =EESSI_ARCH_GUARD_SYSLOG_PEN=) to your site or project Internet Assigned Numbers Authority (IANA) Private Enterprise Number (PEN). Without it, =archGuard@32473= defaults to the IANA documentation PEN (RFC 5398 and RFC 5424 section 6.3.2) as a placeholder until a PEN is assigned.
 
 2. Optional: to emit =EESSI_ARCH_NOOP= and =EESSI_ARCH_SKIP= events in addition to reloads and failures, add =syslog_all = 1= to the configuration file or export =EESSI_ARCH_GUARD_SYSLOG_ALL=1=.
 
