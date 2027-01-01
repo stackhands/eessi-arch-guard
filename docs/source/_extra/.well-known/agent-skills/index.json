@@ -1,0 +1,12 @@
+{
+  "$schema": "https://schemas.agentskills.io/discovery/0.2.0/schema.json",
+  "skills": [
+    {
+      "name": "eessi-arch-guard",
+      "type": "skill-md",
+      "description": "Reload EESSI and apply hardware-keyed [[env]] rules in a Slurm task that inherited a stack loaded for another CPU or GPU, as srun from a login shell does",
+      "url": "https://stackhands.github.io/eessi-arch-guard/.well-known/agent-skills/eessi-arch-guard/SKILL.md",
+      "digest": "sha256:98de00dc1398739e561d5edb55bbde361bd6acf6e728e471d0bd79dbe4511b4b"
+    }
+  ]
+}
