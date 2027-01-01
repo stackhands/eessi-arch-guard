@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   tag:
-    uses: stackhands/.github/.github/workflows/release-tag.yml@3a6e71bfc27ba019d768fbd91511a2feb149cd07 # main
+    uses: stackhands/.github/.github/workflows/release-tag.yml@d926215bb3f54cb2bbeff4be1f9719d326a2812d # main
 
   build:
     needs: tag
@@ -137,7 +137,7 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: stackhands/.github/.github/actions/release@3a6e71bfc27ba019d768fbd91511a2feb149cd07 # main
+      - uses: stackhands/.github/.github/actions/release@d926215bb3f54cb2bbeff4be1f9719d326a2812d # main
         with:
           artifacts: bin-*
           draft: true
