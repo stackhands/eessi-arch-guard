@@ -12,7 +12,14 @@ These lines name the release:
 - The tutorial: the line "Checked with".
 
 The tests on `main` have passed on both architectures.
-Real-Lmod tests and root-config tests have run, with any skipped test counting as a failure.
+Both runners install Lmod and Lua. Set `EESSI_GUARD_REQUIRE_NATIVE=1` to make
+a missing native check fail the run. This includes a real module reload and
+a root-owned configuration. Run the checks as an ordinary user on a clean
+runner that can set ownership on its temporary configuration files.
+
+```sh
+EESSI_GUARD_REQUIRE_NATIVE=1 zig build native-cases -Drelease=true
+```
 
 ## What the release has
 

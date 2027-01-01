@@ -41,8 +41,12 @@ jobs:
         with:
           python-version: "3.12"
       # The Lua tests skip without lua and the JSON tests without jsonschema.
-      - name: Install Lua test interpreter
-        run: sudo apt-get update && sudo apt-get install --yes lua5.4
+      - name: Install Lua and the real module loader
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes lua5.4 lmod
+          command -v lua
+          test -x /usr/share/lmod/lmod/libexec/lmod
       # jsonschema for the tests, setuptools for build_ext and auditwheel for
       # the wheel check, each pinned by hash.
       - name: Python packages for the tests and the wheel check
@@ -57,6 +61,7 @@ jobs:
           python setup.py build_ext --inplace
           zig build -Drelease=true
           zig build build-version
+          EESSI_GUARD_REQUIRE_NATIVE=1 zig build native-cases -Drelease=true
           zig build suite -Drelease=true
       - name: build
         run: |

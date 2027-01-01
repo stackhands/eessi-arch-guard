@@ -41,12 +41,21 @@ const Driver = struct {
     smi: []const u8,
     lmod: []const u8,
     base: []const u8,
+    require_native: bool,
     failures: u32 = 0,
     count: u32 = 0,
     serial: u32 = 0,
     /// A develop binary. When set, a SIGTERM without `--compare-config` is
     /// compared with it byte for byte.
     baseline: ?[]const u8 = null,
+
+    fn unavailable(d: *Driver, reason: []const u8) void {
+        if (d.require_native) {
+            d.fail("required native check unavailable", reason);
+        } else {
+            std.debug.print("skip {s}\n", .{reason});
+        }
+    }
 
     fn fail(d: *Driver, name: []const u8, detail: []const u8) void {
         d.failures += 1;
@@ -144,6 +153,7 @@ pub fn main(init: std.process.Init) !u8 {
         .smi = args[3],
         .lmod = args[4],
         .base = base,
+        .require_native = std.mem.eql(u8, init.environ_map.get("EESSI_GUARD_REQUIRE_NATIVE") orelse "", "1"),
         .baseline = blk: {
             const path = init.environ_map.get("EESSI_GUARD_BASELINE") orelse break :blk null;
             break :blk if (path.len == 0) null else path;
@@ -349,7 +359,7 @@ fn lmodExecErrno(d: *Driver) !void {
 
 fn helperWithoutScratch(d: *Driver) !void {
     if (linux.geteuid() == 0) {
-        std.debug.print("skip restore workspace: root can write to a read-only directory\n", .{});
+        d.unavailable("restore workspace: root can write to a read-only directory");
         return;
     }
     const s = try d.site();
@@ -714,7 +724,7 @@ fn rootConfigTrusted(a: Allocator, path: []const u8) bool {
 
 fn compareUnsetValueAgainstRemoval(d: *Driver) !void {
     if (exists(d.a, "/etc/eessi-arch-guard.conf")) {
-        std.debug.print("skip a value of unset against a removal: /etc/eessi-arch-guard.conf is already the configuration in use\n", .{});
+        d.unavailable("a value of unset against a removal: /etc/eessi-arch-guard.conf is already the configuration in use");
         return;
     }
     const s = try d.site();
@@ -737,7 +747,7 @@ fn compareUnsetValueAgainstRemoval(d: *Driver) !void {
     try write(d.io, set_conf, set_unset);
     try write(d.io, remove_conf, remove);
     if (!installRootConfig(d, set_conf) or !installRootConfig(d, remove_conf)) {
-        std.debug.print("skip a value of unset against a removal: the driver cannot install a root-owned configuration\n", .{});
+        d.unavailable("a value of unset against a removal: the driver cannot install a root-owned configuration");
         return;
     }
     const forward = try run(d, &.{ set_guard, "--compare-config", remove_conf }, &e, null, null);
@@ -891,7 +901,7 @@ fn plainOutside(d: *Driver, guard: []const u8) !Ran {
 fn realLmod(d: *Driver) !void {
     const lmod = "/usr/share/lmod/lmod/libexec/lmod";
     if (!exists(d.a, lmod)) {
-        std.debug.print("skip real Lmod: libexec/lmod is not installed\n", .{});
+        d.unavailable("real Lmod: libexec/lmod is not installed");
         return;
     }
     const s = try d.site();
@@ -1051,7 +1061,7 @@ fn expectShlvl(d: *Driver, incoming: ?[]const u8, want: []const u8, title: []con
 /// names is not a restore failure.
 fn applyScriptClose(d: *Driver) !void {
     const tracer = compileTracer(d) orelse {
-        std.debug.print("skip apply-script close: tests/fs_fail.c could not be built\n", .{});
+        d.unavailable("apply-script close: tests/fs_fail.c could not be built");
         return;
     };
     const names = [_][]const u8{ "fragment.sh", "apply.sh" };
