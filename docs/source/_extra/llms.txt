@@ -10,3 +10,5 @@
 - [Reference](https://stackhands.github.io/eessi-arch-guard/reference/index.html)
 - [Design](https://stackhands.github.io/eessi-arch-guard/explanation/index.html)
 - [Source](https://github.com/stackhands/eessi-arch-guard)
+- [Agent Skills Manifest](https://stackhands.github.io/eessi-arch-guard/.well-known/agent-skills/index.json)
+- [Security Policy](https://stackhands.github.io/eessi-arch-guard/.well-known/security.txt)
