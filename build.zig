@@ -374,6 +374,9 @@ pub fn build(b: *std.Build) void {
         "StatxWait.lean",
         "ComparatorChallenges/StatxWaitModel.lean",
         "ComparatorChallenges/StatxWait.lean",
+        "ChallengeDiscovery.lean",
+        "ComparatorChallenges/ChallengeDiscoveryModel.lean",
+        "ComparatorChallenges/ChallengeDiscovery.lean",
     }) |file| {
         addLakeLean(b, formal, &lean_pin.step, file);
     }
@@ -421,6 +424,22 @@ pub fn build(b: *std.Build) void {
     addScoutTlc(b, formal, tla_jar, "formal/FuzzSeeds.tla", "formal/FuzzSeeds-broken-content.cfg", ".zig-cache/tlc-fuzz-seeds-content", 12, "Invariant BinaryContentRefused is violated");
     addScoutTlc(b, formal, tla_jar, "formal/FuzzSeeds.tla", "formal/FuzzSeeds-broken-gate.cfg", ".zig-cache/tlc-fuzz-seeds-gate", 12, "Invariant EveryStepGated is violated");
     addScoutTlc(b, formal, tla_jar, "formal/FuzzSeeds.tla", "formal/FuzzSeeds-broken-type.cfg", ".zig-cache/tlc-fuzz-seeds-type", 12, "Invariant TypeOK is violated");
+
+    addScoutLean(b, formal, &lean_pin.step, "broken/EveryJsonFound.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/OtherEntriesSkipped.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/FoundInNameOrder.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/EmptySetRefused.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/UnnamedChallengeRefused.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/CheckedEqualsFound.lean", true);
+    addScoutLean(b, formal, &lean_pin.step, "broken/BuildBeforeCheck.lean", true);
+    addScoutTlc(b, formal, tla_jar, "formal/ChallengeDiscovery.tla", "formal/ChallengeDiscovery.cfg", ".zig-cache/tlc-challenge-discovery", 0, "No error has been found.");
+    addScoutTlc(b, formal, tla_jar, "formal/ChallengeDiscovery.tla", "formal/ChallengeDiscovery-broken-found.cfg", ".zig-cache/tlc-challenge-discovery-found", 12, "Invariant EveryChallengeFound is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/ChallengeDiscovery.tla", "formal/ChallengeDiscovery-broken-others.cfg", ".zig-cache/tlc-challenge-discovery-others", 12, "Invariant OnlyChallengesFound is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/ChallengeDiscovery.tla", "formal/ChallengeDiscovery-broken-empty.cfg", ".zig-cache/tlc-challenge-discovery-empty", 12, "Invariant EmptyRefused is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/ChallengeDiscovery.tla", "formal/ChallengeDiscovery-broken-orphan.cfg", ".zig-cache/tlc-challenge-discovery-orphan", 12, "Invariant OrphanRefused is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/ChallengeDiscovery.tla", "formal/ChallengeDiscovery-broken-checked.cfg", ".zig-cache/tlc-challenge-discovery-checked", 12, "Invariant CheckedEqualsDisk is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/ChallengeDiscovery.tla", "formal/ChallengeDiscovery-broken-build.cfg", ".zig-cache/tlc-challenge-discovery-build", 12, "Invariant BuiltBeforeCheck is violated");
+    addScoutTlc(b, formal, tla_jar, "formal/ChallengeDiscovery.tla", "formal/ChallengeDiscovery-broken-type.cfg", ".zig-cache/tlc-challenge-discovery-type", 12, "Invariant TypeOK is violated");
 
     const comparator_mode = b.option([]const u8, "comparator-mode", "auto, comparator or fallback") orelse "auto";
     if (!std.mem.eql(u8, comparator_mode, "auto") and !std.mem.eql(u8, comparator_mode, "comparator") and !std.mem.eql(u8, comparator_mode, "fallback")) {
